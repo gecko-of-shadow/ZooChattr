@@ -449,6 +449,55 @@ await step("spell check underlines misspellings and skips emotes", async () => {
   await input.fill("");
 });
 
+await step("chat words, stretched words and names aren't underlined", async () => {
+  const input = await messageBox(page, "geckotown");
+  await input.fill("noooo chinese geckotown lizardlounge");
+  await page.waitForTimeout(500);
+  const left = await page.getByTestId("spell-miss").allTextContents();
+  if (left.length) throw new Error(`chat words were underlined: ${JSON.stringify(left)}`);
+  // A word that chat uses while it's in the box: the underline goes without touching the text.
+  await input.fill("skrimblo time");
+  await page.getByTestId("spell-miss").first().waitFor({ timeout: 5_000 });
+  for (const who of [0, 1, 2]) await mockPost(`/__say?channel=geckotown&who=${who}&text=skrimblo`);
+  await page.getByTestId("spell-miss").first().waitFor({ state: "detached", timeout: 5_000 });
+  await input.fill("");
+});
+
+await step("spelling fixes are only offered, and Backspace undoes a picked one", async () => {
+  const input = await messageBox(page, "geckotown");
+  const bar = page.getByTestId("spell-bar");
+  const expectText = async (want, after) => {
+    const got = await input.inputValue();
+    if (got !== want) throw new Error(`${after}: "${got}" instead of "${want}"`);
+  };
+  await input.fill("I recieve teh ");
+  await bar.waitFor({ timeout: 10_000 });
+  await shot("05g-spell-bar");
+  await expectText("I recieve teh ", "nothing picked yet");
+  await bar.locator('[data-fix="the"]').click();
+  await expectText("I recieve the ", "a click on a fix");
+  await input.press("Backspace");
+  await expectText("I recieve teh ", "Backspace right after the fix");
+  await bar.waitFor({ timeout: 10_000 });
+  await input.press("Alt+1");
+  await expectText("I recieve the ", "Alt+1");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await expectText("I recieve teh", "a second Backspace only deletes");
+  // Moving the caret ends the undo.
+  await bar.waitFor({ timeout: 10_000 });
+  await input.press("Alt+1");
+  await expectText("I recieve the", "Alt+1 again");
+  await input.press("ArrowLeft");
+  await input.press("ArrowRight");
+  await input.press("Backspace");
+  await expectText("I recieve th", "Backspace after moving the caret");
+  await input.fill("Kappa geckotown @username !uptime https://twitch.tv ");
+  await page.waitForTimeout(600);
+  if (await bar.count()) throw new Error("fixes were offered for chat words");
+  await input.fill("");
+});
+
 await step("Ctrl+G, Ctrl+K, Ctrl+1, drag swap and picker replace", async () => {
   const backToGecko = async () => {
     await page.keyboard.press("Escape").catch(() => {});
