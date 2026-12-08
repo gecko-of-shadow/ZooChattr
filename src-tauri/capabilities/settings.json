@@ -17,6 +17,10 @@
     "allow-auth-display",
     "allow-set-close-to-tray",
     "allow-set-launch-at-login",
-    "allow-check-for-update"
+    "allow-check-for-update",
+    "allow-tts-key-saved",
+    "allow-tts-key-check",
+    "allow-tts-key-clear",
+    "allow-tts-speak"
   ]
 }

@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [0.7.9] - 2026-12-08
+
+### Fixed
+
+- Text to speech works: saving the Google key no longer fails with "Command tts_key_check not allowed by ACL", and the main window may now speak. The four text-to-speech commands were missing from the app's command permissions. A test now checks that every command the app calls is permitted.
+
 ## [0.7.8] - 2026-12-08
 
 ### Added
