@@ -14,6 +14,7 @@ import {
   TriangleAlert,
   Type,
   Upload,
+  Volume2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -36,6 +37,15 @@ import { normalizeChannelName } from "@/lib/twitch/messages";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { ViewSwitch } from "@/components/layout/ViewSwitch";
+import {
+  TTS_SECTION,
+  TtsChatterVoiceRows,
+  TtsEnableRow,
+  TtsFilterRows,
+  TtsKeyRow,
+  TtsVoiceRows,
+  useTtsKeySaved,
+} from "./TtsSettings";
 import { CONCRETE_SKINS, SKIN_ORDER, THEMES, type ConcreteSkin, type Skin } from "@/lib/themes";
 import { useTheme } from "@/lib/useTheme";
 import {
@@ -1409,6 +1419,8 @@ export function SettingsBody({
 
         {show("Per channel") ? <ChannelOverridesSection /> : null}
 
+        {show(TTS_SECTION) ? <TtsSection /> : null}
+
         {show("Window & startup") ? (
           <Section icon={AppWindow} title="Window & startup">
             <div className="space-y-6">
@@ -1485,6 +1497,45 @@ export function SettingsBody({
       </div>
       </SectionTitlesContext.Provider>
     </SettingsSearchContext.Provider>
+  );
+}
+
+/** Settings → Text to speech (Google Chirp 3 HD voices, ported from Curlytail). */
+function TtsSection() {
+  const [hasKey, setHasKey] = useTtsKeySaved();
+  const S = TTS_SECTION;
+  return (
+    <Section icon={Volume2} title={S}>
+      <Columns>
+        <div className="space-y-6">
+          <Group section={S} ids={["tts-key", "tts-on"]} title="Setup">
+            <Searchable section={S} id="tts-key">
+              <TtsKeyRow hasKey={hasKey} setHasKey={setHasKey} />
+            </Searchable>
+            <Searchable section={S} id="tts-on">
+              <TtsEnableRow hasKey={hasKey} />
+            </Searchable>
+          </Group>
+          <Group section={S} ids={["tts-voices"]} title="Voices">
+            <Searchable section={S} id="tts-voices">
+              <TtsVoiceRows hasKey={hasKey} />
+            </Searchable>
+          </Group>
+        </div>
+        <div className="space-y-6">
+          <Group section={S} ids={["tts-filters"]} title="What is read">
+            <Searchable section={S} id="tts-filters">
+              <TtsFilterRows />
+            </Searchable>
+          </Group>
+          <Group section={S} ids={["tts-chatters"]} title="Chatter voices">
+            <Searchable section={S} id="tts-chatters">
+              <TtsChatterVoiceRows hasKey={hasKey} />
+            </Searchable>
+          </Group>
+        </div>
+      </Columns>
+    </Section>
   );
 }
 

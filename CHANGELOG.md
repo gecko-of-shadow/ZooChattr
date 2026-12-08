@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [Unreleased]
+
+### Added
+
+- Text to speech with Google Cloud Chirp 3 HD voices, ported from Curlytail. Settings → Text to speech takes a Google Cloud API key (kept in Windows Credential Manager, checked with a short test clip when saved), and a speaker button on each chat's header reads that chat aloud. Each chatter gets one of the 30 voices no one else has; you can give chosen chatters their own voice, one at a time or by pasting a list. Emotes, links, !commands, bots and your own messages are skipped by default. A key Google refuses pauses text to speech with plain advice.
+
 ## [0.7.6] - 2026-11-15
 
 ### Fixed

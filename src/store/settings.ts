@@ -4,6 +4,7 @@ import { viewForSlots } from "@/lib/gridLayout";
 import { EMPTY_PANE, paneChannels, trimPanes } from "@/lib/view/panes";
 import type { ThirdPartyProvider } from "@/lib/emotes/types";
 import { normalizeChannelName } from "@/lib/twitch/messages";
+import { DEFAULT_TTS_SETTINGS, sanitizeTtsSettings, type TtsSettings } from "@/lib/tts/settings";
 
 export type { Skin } from "@/lib/themes";
 /** `grid`: several channels in boxes. `focused`: one channel fills the window (Single). */
@@ -147,6 +148,9 @@ export interface Settings {
    * Key is the channel login; value is the feature ids that are off there.
    */
   channelOverrides: Record<string, ChannelFeature[]>;
+
+  /** Chat read aloud with Google Chirp 3 HD voices. The API key is in the credential store. */
+  tts: TtsSettings;
 }
 
 /** Features that can be switched off for one channel without changing the global switches. */
@@ -271,6 +275,7 @@ export const DEFAULT_SETTINGS: Settings = {
   spellDictionary: [],
   spellLanguage: "en-US",
   channelOverrides: {},
+  tts: DEFAULT_TTS_SETTINGS,
 };
 
 /** Settings that are the user's preferences (everything but the channel list and view). */
@@ -415,6 +420,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     spellDictionary: cleanWordList(input.spellDictionary),
     spellLanguage: sanitizeSpellLanguage(input.spellLanguage),
     channelOverrides: cleanChannelOverrides(input.channelOverrides),
+    tts: sanitizeTtsSettings(input.tts),
   };
 }
 

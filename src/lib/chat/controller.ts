@@ -20,6 +20,7 @@ import { mentionChimesPlayed, mentionDue, playMentionChime } from "@/lib/notify"
 import { IrcConnection, type ConnectionDetail, type ConnectionStatus } from "@/lib/irc/connection";
 import { channelFromParam, type IrcMessage } from "@/lib/irc/parser";
 import * as platform from "@/lib/platform";
+import { startTts, ttsEngine } from "@/lib/tts/live";
 import { fetchLatestRelease, inVerifyMode, installUpdate, isNewerVersion, setVerifyMode } from "@/lib/updates";
 import { refreshSession, revokeToken, validateToken, type Session } from "@/lib/twitch/auth";
 import {
@@ -212,6 +213,10 @@ class ChatController {
     // Blocked means these are defaults, not the user's choice: leave the Startup shortcut as it is.
     if (!inVerifyMode() && !this.savesBlocked) void platform.setLaunchAtLogin(settings.startOnLogin).catch(() => undefined);
     emoteRegistry.setPrefs(emotePrefsFrom(settings));
+    startTts({
+      saveChatterVoices: (chatterVoices) => this.updateSettings((s) => ({ tts: { ...s.tts, chatterVoices } })),
+      pause: () => this.updateSettings((s) => ({ tts: { ...s.tts, enabled: false } })),
+    });
     set({
       settings,
       appInfo,
@@ -958,6 +963,7 @@ class ChatController {
       void platform.requestAttention().catch(() => undefined);
     }
     this.maybeMentionSound(batch);
+    ttsEngine()?.onLive(batch);
 
     const noted = new Map<string, ChatMessage[]>();
     set((state) => {
@@ -1421,6 +1427,14 @@ class ChatController {
     }
     this.saveDirty = true;
     void this.persistSettings();
+  }
+
+  /** The speaker button on a chat's header: read this chat aloud, or stop. */
+  toggleTtsChannel(name: string): void {
+    this.updateSettings((s) => {
+      const on = s.tts.channels.includes(name);
+      return { tts: { ...s.tts, channels: on ? s.tts.channels.filter((c) => c !== name) : [...s.tts.channels, name] } };
+    });
   }
 
   /** Wipe every saved chat log (Settings → Storage). */
