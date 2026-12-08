@@ -93,9 +93,10 @@ function Group({ section, ids, title, children }: { section: string; ids: string
   const { rowVisible } = useSettingsSearch();
   if (!ids.some((id) => rowVisible(section, id))) return null;
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <h4 className="text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">{title}</h4>
-      {children}
+      {/* One card per group; each row is padded and split from the next by a hairline. */}
+      <div className="divide-y divide-border rounded-lg border border-border [&>*]:px-3 [&>*]:py-3">{children}</div>
     </div>
   );
 }
@@ -127,6 +128,19 @@ function ToggleRow({ id, label, hint, setting }: { id: string; label: string; hi
   );
 }
 
+/** Arrow keys move the choice inside a radiogroup of buttons, and focus follows it (WAI-ARIA radio pattern). */
+function onRadioKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+  if (!step) return;
+  const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='radio']")];
+  const at = radios.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  event.preventDefault();
+  const next = radios[(at + step + radios.length) % radios.length];
+  next.focus();
+  next.click();
+}
+
 /** A row of pill buttons where exactly one is chosen. */
 function Choice<T extends string | number>({
   label,
@@ -142,13 +156,14 @@ function Choice<T extends string | number>({
   return (
     <div className="flex items-center justify-between gap-4">
       <span className="text-sm">{label}</span>
-      <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label={label}>
+      <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label={label} onKeyDown={onRadioKeyDown}>
         {options.map((option) => (
           <button
             key={String(option.value)}
             type="button"
             role="radio"
             aria-checked={value === option.value}
+            tabIndex={value === option.value ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cn(
               "h-6.5 rounded-md px-2.5 text-xs font-medium",
@@ -284,13 +299,15 @@ function TextSizeRow() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm">Text size</span>
         <div className="flex items-center gap-1.5">
-          <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="Text size presets">
-            {TEXT_SIZE_PRESETS.map((preset) => (
+          <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="Text size presets" onKeyDown={onRadioKeyDown}>
+            {TEXT_SIZE_PRESETS.map((preset, index) => (
               <button
                 key={preset.label}
                 type="button"
                 role="radio"
                 aria-checked={textSize === preset.px}
+                // A custom size matches no preset; the first one then takes Tab so the group stays reachable.
+                tabIndex={textSize === preset.px || (index === 0 && !TEXT_SIZE_PRESETS.some((p) => p.px === textSize)) ? 0 : -1}
                 onClick={() => chat.updateSettings({ textSize: preset.px })}
                 className={cn(
                   "h-6.5 rounded-md px-2 text-xs font-medium",
@@ -785,7 +802,11 @@ function ChannelOverridesSection() {
             </div>
           ) : null}
           {names.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No per-channel overrides yet.</p>
+            <div className="flex flex-col items-center gap-1 rounded-lg border border-dashed border-border px-4 py-6 text-center">
+              <Hash className="size-5 text-muted-foreground" aria-hidden />
+              <p className="text-sm">No per-channel overrides yet</p>
+              <p className="text-xs text-muted-foreground">Add a channel above to turn features off just for it.</p>
+            </div>
           ) : (
             <div className="space-y-3">
               {names.map((channel) => {
@@ -1189,12 +1210,21 @@ function AutoChoicesRow() {
   );
   return (
     <Searchable section="Appearance" id="auto-choices">
-      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span>Auto: when Windows is light use</span>
-        {select(light, (skin) => chat.updateSettings({ autoLightSkin: skin }), "Auto theme while Windows is light")}
-        <span>· when dark use</span>
-        {select(dark, (skin) => chat.updateSettings({ autoDarkSkin: skin }), "Auto theme while Windows is dark")}
-        <span>· switches live</span>
+      <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm">Auto theme</span>
+          <span className="text-xs text-muted-foreground">Auto follows Windows light and dark mode and switches as soon as Windows does.</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            <span className="text-muted-foreground">Light mode</span>
+            {select(light, (skin) => chat.updateSettings({ autoLightSkin: skin }), "Auto theme while Windows is light")}
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="text-muted-foreground">Dark mode</span>
+            {select(dark, (skin) => chat.updateSettings({ autoDarkSkin: skin }), "Auto theme while Windows is dark")}
+          </label>
+        </div>
       </div>
     </Searchable>
   );
@@ -1301,10 +1331,13 @@ export function SettingsBody({
   onRequestLogin,
   searchQuery = "",
   activeSection,
+  onClearSearch,
 }: {
   onRequestLogin: () => void;
   searchQuery?: string;
   activeSection?: string;
+  /** Shown as a Clear search button when nothing matches. */
+  onClearSearch?: () => void;
 }) {
   const search = useMemo(() => settingsSearchHelpers(searchQuery), [searchQuery]);
   const searching = searchQuery.trim() !== "";
@@ -1315,9 +1348,19 @@ export function SettingsBody({
       <SectionTitlesContext.Provider value={!activeSection || searching}>
       <div className="space-y-8">
         {!search.hasMatches ? (
-          <p className="text-sm text-muted-foreground" data-testid="settings-search-empty">
-            No settings match
-          </p>
+          <div
+            className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-10 text-center"
+            data-testid="settings-search-empty"
+          >
+            <Search className="size-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm font-medium">No settings match “{searchQuery.trim()}”</p>
+            <p className="text-xs text-muted-foreground">Try a shorter word, like “sound”, “emote” or “theme”.</p>
+            {onClearSearch ? (
+              <Button type="button" variant="outline" size="sm" className="mt-1" onClick={onClearSearch}>
+                Clear search
+              </Button>
+            ) : null}
+          </div>
         ) : null}
 
         {show("Appearance") ? (
@@ -1623,14 +1666,15 @@ export function SettingsDialog() {
                       !matches && "text-muted-foreground",
                     )}
                   >
-                    <span>
-                      {section.title}
-                      {!matches ? <span className="ml-1.5 text-[11px]">· no match</span> : null}
-                    </span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {section.count}
-                      <span className="sr-only"> settings</span>
-                    </span>
+                    <span>{section.title}</span>
+                    {matches ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {section.count}
+                        <span className="sr-only"> settings</span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">no match</span>
+                    )}
                   </button>
                 </li>
               );
@@ -1642,6 +1686,10 @@ export function SettingsDialog() {
           <SettingsBody
             searchQuery={searchQuery}
             activeSection={active}
+            onClearSearch={() => {
+              setSearchQuery("");
+              document.querySelector<HTMLInputElement>("[data-testid='settings-search']")?.focus();
+            }}
             onRequestLogin={() => useUi.setState({ settingsOpen: false, loginOpen: true })}
           />
         </div>
