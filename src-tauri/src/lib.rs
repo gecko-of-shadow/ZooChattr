@@ -2,6 +2,7 @@ mod secrets;
 mod startup;
 mod storage;
 mod update;
+mod tts;
 mod verify;
 #[cfg(windows)]
 mod webview_menu;
@@ -636,7 +637,11 @@ pub fn run() {
             set_launch_at_login,
             check_for_update,
             apply_update,
-            open_settings_window_cmd
+            open_settings_window_cmd,
+            tts::tts_key_saved,
+            tts::tts_key_check,
+            tts::tts_key_clear,
+            tts::tts_speak
         ])
         .build(tauri::generate_context!())
         .expect("error while running ZooChattr")
