@@ -769,6 +769,12 @@ html[data-skin="highcontrast"] .chat-row.chat-row-deleted {
   .chat-log[data-zebra="true"] .chat-row:nth-child(even) {
     background-color: color-mix(in srgb, var(--zc-text) 4%, transparent);
   }
+  /* The row under the pointer gets a faint tint, so the Reply arrow on the right clearly belongs to it. */
+  @media (hover: hover) {
+    .chat-log .chat-row:hover {
+      background-color: color-mix(in srgb, var(--zc-text) 6%, transparent);
+    }
+  }
 }
 .chat-emote {
   height: var(--emote-h);

@@ -456,7 +456,10 @@ function ChatBox({ login, index }: { login: string; index: number }) {
             />
           }
         >
-          <h2 className="min-w-0 truncate text-[13px] font-semibold">#{name}</h2>
+          {/* Same picture as the single view and the top strip, so a pane is easy to match to its avatar. */}
+          <ChannelAvatar login={login} className="size-5 text-[10px]" />
+          {/* The focused pane's name is full strength; the others step back, so the send target reads at a glance. */}
+          <h2 className={cn("min-w-0 truncate text-[13px] font-semibold", !active && "text-muted-foreground")}>#{name}</h2>
           {status ? (
             <span
               className={cn("shrink-0 text-xs", view.status === "error" ? "text-danger-text" : "text-muted-foreground")}
