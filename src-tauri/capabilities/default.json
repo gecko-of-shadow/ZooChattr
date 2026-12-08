@@ -29,6 +29,8 @@
     "allow-set-launch-at-login",
     "allow-check-for-update",
     "allow-apply-update",
-    "allow-open-settings-window-cmd"
+    "allow-open-settings-window-cmd",
+    "allow-tts-key-saved",
+    "allow-tts-speak"
   ]
 }
