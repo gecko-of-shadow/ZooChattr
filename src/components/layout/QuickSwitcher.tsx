@@ -105,7 +105,7 @@ export function QuickSwitcher() {
             </li>
           ) : null}
         </ul>
-        <div className="mt-1 flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+        <div className="mt-1 flex items-center justify-between gap-2 px-1 text-2xs text-muted-foreground">
           <span>Enter opens Single. Alt+Enter puts it in the active grid slot.</span>
           <button
             type="button"

@@ -52,6 +52,11 @@
   --color-focus: var(--zc-focus);
   --color-badge: var(--zc-badge);
   --color-badge-ink: var(--zc-badge-ink);
+  /* Type scale. Tailwind's xs (12px) / sm (14px) / base (16px) / lg (18px) plus two small steps for dense chrome
+     (badges, counts, keyboard hints) so components stop hard-coding pixel sizes. Line height is left to inherit,
+     matching the text-[11px] / text-[10px] they replace. */
+  --text-2xs: 0.6875rem;
+  --text-3xs: 0.625rem;
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -437,10 +442,23 @@
   html[data-skin="eyecomfort-light"] {
     color-scheme: light;
   }
+  /* One focus ring everywhere: native controls and plain buttons that don't style their own focus get the same
+     2px focus-colour outline as the shared components (the browser's default ring ignores the theme). Components
+     that draw their own ring use outline-none / outline-hidden, which are utilities and win over this base rule. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
   ::selection {
     background: color-mix(in srgb, var(--zc-accent) 35%, transparent);
     color: var(--foreground);
   }
+}
+
+/* Set for a frame while the theme changes (applySkinToDocument) so colours swap at once instead of fading. */
+.zc-theme-swap,
+.zc-theme-swap * {
+  transition: none !important;
 }
 
 /* Flat surfaces. The old texture classes stay as plain panels so nothing else has to change at once. */
