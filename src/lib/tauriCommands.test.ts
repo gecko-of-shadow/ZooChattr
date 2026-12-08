@@ -1,18 +1,16 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import platformSource from "./platform.ts?raw";
+import buildRs from "../../src-tauri/build.rs?raw";
+import mainCapability from "../../src-tauri/capabilities/default.json";
+import settingsCapability from "../../src-tauri/capabilities/settings.json";
 
 // A command the page invokes must be in build.rs's manifest and allowed by a window's capability,
 // or Tauri refuses it at run time with "Command … not allowed by ACL" (0.7.8's TTS key Save).
-const root = resolve(__dirname, "../..");
-const read = (path: string) => readFileSync(resolve(root, path), "utf8");
 
 describe("Tauri command permissions", () => {
-  const invoked = new Set([...read("src/lib/platform.ts").matchAll(/invoke(?:<[^>]*>)?\("([a-z_]+)"/g)].map((m) => m[1]));
-  const manifest = read("src-tauri/build.rs");
-  const allowed = new Set(
-    ["default", "settings"].flatMap((name) => (JSON.parse(read(`src-tauri/capabilities/${name}.json`)).permissions as string[])),
-  );
+  const invoked = new Set([...platformSource.matchAll(/invoke(?:<[^>]*>)?\("([a-z_]+)"/g)].map((m) => m[1]));
+  const manifest = buildRs;
+  const allowed = new Set([...mainCapability.permissions, ...settingsCapability.permissions]);
 
   it("finds the invoked commands", () => {
     expect(invoked.has("tts_speak")).toBe(true);
@@ -27,8 +25,8 @@ describe("Tauri command permissions", () => {
   });
 
   it("lets the main window speak and the Settings window save the TTS key", () => {
-    const main = JSON.parse(read("src-tauri/capabilities/default.json")).permissions as string[];
-    const settings = JSON.parse(read("src-tauri/capabilities/settings.json")).permissions as string[];
+    const main = mainCapability.permissions;
+    const settings = settingsCapability.permissions;
     expect(main).toEqual(expect.arrayContaining(["allow-tts-speak", "allow-tts-key-saved"]));
     expect(settings).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
   });
