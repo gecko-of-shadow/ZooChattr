@@ -720,6 +720,18 @@
   content-visibility: visible;
   contain: layout style paint;
 }
+/* Hanging indent: a long message wraps in under its own first line, not back to the timestamp, so each message reads
+   as one block. Lines inside the row (reply context, event text, "Not sent") start at the row's usual edge. */
+.chat-hang {
+  padding-left: calc(0.75rem + 1.5em);
+  text-indent: -1.5em;
+}
+.chat-hang * {
+  text-indent: 0;
+}
+.chat-hang > div {
+  margin-left: -1.5em;
+}
 .chat-row.chat-row-deleted .chat-text {
   text-decoration: line-through;
   text-decoration-color: var(--zc-muted);

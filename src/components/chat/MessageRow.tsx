@@ -210,7 +210,7 @@ function MessageRowInner({
   return (
     <div
       className={cn(
-        "chat-row group relative px-3 py-[3px] leading-[1.6] break-words [overflow-wrap:anywhere]",
+        "chat-row chat-hang group relative py-1 pr-3 leading-[1.6] break-words [overflow-wrap:anywhere]",
         replyable && "pr-8",
         message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--mention)]",
         message.highlighted && !message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--zc-accent-2)]",

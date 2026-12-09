@@ -431,6 +431,9 @@ function ChatBox({ login, index }: { login: string; index: number }) {
       onFocusCapture={() => activate(login)}
       className={cn(
         "relative flex h-full min-h-0 w-full min-w-0 flex-col bg-background",
+        // The focused pane (where the message box sends): a thin teal frame around the whole pane, drawn on top.
+        active &&
+          "before:pointer-events-none before:absolute before:inset-0 before:z-10 before:shadow-[inset_0_0_0_1px_var(--zc-accent-2)] before:content-['']",
         // Drop target: an overlay ring drawn on top of the header, log and box (an inset shadow would sit under them).
         dropTarget === login &&
           "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:shadow-[inset_0_0_0_2px_var(--primary)] after:content-['']",
@@ -443,7 +446,7 @@ function ChatBox({ login, index }: { login: string; index: number }) {
               className={cn(
                 "flex h-9 shrink-0 cursor-grab items-center gap-2 border-b bg-surface pr-1 pl-3 active:cursor-grabbing",
                 // The focused pane: teal underline (and a word for screen readers in the section name).
-                active ? "border-b-2 border-accent-2" : "border-border",
+                active ? "border-b-2 border-accent-2 bg-accent-2/10" : "border-border",
               )}
               data-testid={`grid-header-${login}`}
               onPointerDown={(event) => beginChannelDrag(event, login, "box")}
