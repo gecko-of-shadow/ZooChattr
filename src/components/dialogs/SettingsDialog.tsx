@@ -66,23 +66,41 @@ function useSettingsSearch(): SettingsSearchHelpers {
   return useContext(SettingsSearchContext);
 }
 
-/** False when one section shows on its own (the section list already names it): its heading is for screen readers only. */
+/** False when one section shows on its own: it gets a large page header. True (all sections, or searching): a compact label. */
 const SectionTitlesContext = createContext(true);
+
+/** Icon and one-line summary per section, for the section list and the page header. */
+const SECTION_META: Record<string, { icon: typeof Palette; blurb: string }> = {
+  Appearance: { icon: Palette, blurb: "Theme, text size and how chat rows look." },
+  "Chat & mentions": { icon: Type, blurb: "What shows in chat, what counts as a mention, and how you send." },
+  Emotes: { icon: Smile, blurb: "Emote sources, size, animation and typing helpers." },
+  "Per channel": { icon: Hash, blurb: "Turn features off for one channel without touching the rest." },
+  "Window & startup": { icon: AppWindow, blurb: "Tray, startup, grid and keyboard shortcuts." },
+  "Account & history": { icon: KeyRound, blurb: "Your Twitch login and the chat ZooChattr keeps." },
+  "About & data": { icon: FolderOpen, blurb: "Updates, where your data lives, backups and reset." },
+};
 
 function Section({ icon: Icon, title, children }: { icon: typeof Palette; title: string; children: React.ReactNode }) {
   const { sectionVisible } = useSettingsSearch();
-  const showTitle = useContext(SectionTitlesContext);
+  const compact = useContext(SectionTitlesContext);
   if (!sectionVisible(title)) return null;
   return (
-    <section className="space-y-2.5" aria-label={title}>
-      <h3
-        className={cn(
-          "flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase",
-          !showTitle && "sr-only",
-        )}
-      >
-        <Icon className="size-3.5" /> {title}
-      </h3>
+    <section className={compact ? "space-y-3" : "space-y-6"} aria-label={title}>
+      {compact ? (
+        <h3 className="flex items-center gap-2 border-b border-border pb-2 text-sm font-semibold text-foreground">
+          <Icon className="size-4 text-primary" aria-hidden /> {title}
+        </h3>
+      ) : (
+        <header className="flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary" aria-hidden>
+            <Icon className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-xl font-semibold text-foreground">{title}</h3>
+            {SECTION_META[title] ? <p className="text-sm text-muted-foreground">{SECTION_META[title].blurb}</p> : null}
+          </div>
+        </header>
+      )}
       {children}
     </section>
   );
@@ -94,16 +112,18 @@ function Group({ section, ids, title, children }: { section: string; ids: string
   if (!ids.some((id) => rowVisible(section, id))) return null;
   return (
     <div className="space-y-2">
-      <h4 className="text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">{title}</h4>
-      {/* One card per group; each row is padded and split from the next by a hairline. */}
-      <div className="divide-y divide-border rounded-lg border border-border [&>*]:px-3 [&>*]:py-3">{children}</div>
+      <h4 className="px-1 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">{title}</h4>
+      {/* One filled card per group; each row is padded and split from the next by a hairline. */}
+      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-2 shadow-sm [&>*]:px-4 [&>*]:py-3.5">
+        {children}
+      </div>
     </div>
   );
 }
 
 /** Two columns once the settings area is wide enough (container query), one column otherwise. */
 function Columns({ children }: { children: React.ReactNode }) {
-  return <div className="grid gap-x-8 gap-y-6 @3xl:grid-cols-2">{children}</div>;
+  return <div className="grid gap-x-8 gap-y-8 @3xl:grid-cols-2">{children}</div>;
 }
 
 /** Hide a settings control when search does not match; never changes its value. */
@@ -618,7 +638,7 @@ function EmotesSection() {
   return (
     <Section icon={Smile} title="Emotes">
       <Columns>
-      <div className="space-y-6">
+      <div className="space-y-8">
       <Group section="Emotes" ids={["sources"]} title="Sources">
         <Searchable section="Emotes" id="sources">
           <div className="space-y-2">
@@ -675,7 +695,7 @@ function EmotesSection() {
         </Searchable>
       </Group>
       </div>
-      <div className="space-y-6">
+      <div className="space-y-8">
       <Group section="Emotes" ids={["preview", "tab", "picker"]} title="Typing and picker">
         <Searchable section="Emotes" id="preview">
           <ToggleRow id="pref-preview" label="Preview on hover" hint="Point at an emote to see it big with its name and source" setting="emotePreview" />
@@ -1210,7 +1230,7 @@ function AutoChoicesRow() {
   );
   return (
     <Searchable section="Appearance" id="auto-choices">
-      <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+      <div className="space-y-2 rounded-xl border border-border bg-surface-2 px-4 py-3.5 shadow-sm">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm">Auto theme</span>
           <span className="text-xs text-muted-foreground">Auto follows Windows light and dark mode and switches as soon as Windows does.</span>
@@ -1365,7 +1385,7 @@ export function SettingsBody({
 
         {show("Appearance") ? (
           <Section icon={Palette} title="Appearance">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <ThemePicker />
               <Group section="Appearance" ids={["text-size", "timestamps", "24h", "badges", "zebra"]} title="Text and rows">
                 <Searchable section="Appearance" id="text-size">
@@ -1393,7 +1413,7 @@ export function SettingsBody({
         {show("Chat & mentions") ? (
           <Section icon={Type} title="Chat & mentions">
             <Columns>
-              <div className="space-y-6">
+              <div className="space-y-8">
                 <Group section="Chat & mentions" ids={["deleted", "highlight"]} title="Messages">
                   <Searchable section="Chat & mentions" id="deleted">
                     <ToggleRow
@@ -1419,7 +1439,7 @@ export function SettingsBody({
                   </Searchable>
                 </Group>
               </div>
-              <div className="space-y-6">
+              <div className="space-y-8">
                 <Group section="Chat & mentions" ids={["confirm-channel", "read-only"]} title="Sending">
                   <Searchable section="Chat & mentions" id="confirm-channel">
                     <ToggleRow
@@ -1454,7 +1474,7 @@ export function SettingsBody({
 
         {show("Window & startup") ? (
           <Section icon={AppWindow} title="Window & startup">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <Group section="Window & startup" ids={["tray", "startup"]} title="Window">
                 <Searchable section="Window & startup" id="tray">
                   <ToggleRow
@@ -1487,7 +1507,7 @@ export function SettingsBody({
 
         {show("Account & history") ? (
           <Section icon={KeyRound} title="Account & history">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <Group section="Account & history" ids={["login", "client-id"]} title="Twitch account">
                 <AccountRow onRequestLogin={onRequestLogin} />
                 <Searchable section="Account & history" id="client-id">
@@ -1514,7 +1534,7 @@ export function SettingsBody({
 
         {show("About & data") ? (
           <Section icon={FolderOpen} title="About & data">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <Group section="About & data" ids={["auto-updates", "check-now"]} title="Updates">
                 <UpdateRow />
               </Group>
@@ -1643,7 +1663,7 @@ export function SettingsDialog() {
         </Button>
       </header>
       <div className="flex min-h-0 flex-1 max-md:flex-col">
-        <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:flex-row max-md:overflow-x-auto max-md:border-b md:w-52 md:border-r">
+        <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:flex-row max-md:overflow-x-auto max-md:border-b md:w-60 md:border-r">
           <ul className="flex md:flex-col">
             {SETTINGS_SEARCH_CATALOG.map((section) => {
               const current = !searching && active === section.title;
@@ -1666,7 +1686,13 @@ export function SettingsDialog() {
                       !matches && "text-muted-foreground",
                     )}
                   >
-                    <span>{section.title}</span>
+                    <span className="flex items-center gap-2.5">
+                      {(() => {
+                        const NavIcon = SECTION_META[section.title]?.icon;
+                        return NavIcon ? <NavIcon className={cn("size-4 shrink-0", current ? "text-primary" : "text-muted-foreground")} aria-hidden /> : null;
+                      })()}
+                      {section.title}
+                    </span>
                     {matches ? (
                       <span className="text-xs text-muted-foreground tabular-nums">
                         {section.count}
