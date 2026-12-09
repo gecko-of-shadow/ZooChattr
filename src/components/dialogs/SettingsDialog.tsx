@@ -85,6 +85,7 @@ const SECTION_META: Record<string, { icon: typeof Palette; blurb: string }> = {
   "Chat & mentions": { icon: Type, blurb: "What shows in chat, what counts as a mention, and how you send." },
   Emotes: { icon: Smile, blurb: "Emote sources, size, animation and typing helpers." },
   "Per channel": { icon: Hash, blurb: "Turn features off for one channel without touching the rest." },
+  "Text to speech": { icon: Volume2, blurb: "Read chat aloud with Google's Chirp voices." },
   "Window & startup": { icon: AppWindow, blurb: "Tray, startup, grid and keyboard shortcuts." },
   "Account & history": { icon: KeyRound, blurb: "Your Twitch login and the chat ZooChattr keeps." },
   "About & data": { icon: FolderOpen, blurb: "Updates, where your data lives, backups and reset." },
@@ -1570,7 +1571,7 @@ function TtsSection() {
   return (
     <Section icon={Volume2} title={S}>
       <Columns>
-        <div className="space-y-6">
+        <div className="space-y-8">
           <Group section={S} ids={["tts-key", "tts-on"]} title="Setup">
             <Searchable section={S} id="tts-key">
               <TtsKeyRow hasKey={hasKey} setHasKey={setHasKey} />
@@ -1585,7 +1586,7 @@ function TtsSection() {
             </Searchable>
           </Group>
         </div>
-        <div className="space-y-6">
+        <div className="space-y-8">
           <Group section={S} ids={["tts-filters"]} title="What is read">
             <Searchable section={S} id="tts-filters">
               <TtsFilterRows />
