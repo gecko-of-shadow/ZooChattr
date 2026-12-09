@@ -40,7 +40,7 @@ function updateTts(patch: Partial<TtsSettings> | ((tts: TtsSettings) => Partial<
 }
 
 const SELECT_CLASS =
-  "h-8 border border-border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function VoiceSelect({ value, onChange, label, id }: { value: string; onChange: (voice: string) => void; label: string; id?: string }) {
   return (
@@ -390,7 +390,7 @@ function FilterRows() {
           onBlur={commitIgnored}
           rows={3}
           spellCheck={false}
-          className="w-full resize-y border border-border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       </div>
     </div>
@@ -460,7 +460,7 @@ function ChatterVoiceRows({ hasKey }: { hasKey: boolean }) {
         </Button>
       </form>
       {sorted.length ? (
-        <ul className="max-h-56 divide-y divide-border overflow-y-auto border border-border" data-testid="tts-chatter-list">
+        <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border" data-testid="tts-chatter-list">
           {sorted.map((c) => (
             <li key={c.login} className="flex items-center gap-2 px-2 py-1">
               <span className="min-w-0 flex-1 truncate font-mono text-xs">{c.login}</span>
@@ -504,7 +504,7 @@ function ChatterVoiceRows({ hasKey }: { hasKey: boolean }) {
           rows={4}
           spellCheck={false}
           placeholder={"kiridane Aoede\nsomeone, another_one"}
-          className="w-full resize-y border border-border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
         <div className="flex flex-wrap gap-2">
           <Button
@@ -536,7 +536,7 @@ function ChatterVoiceRows({ hasKey }: { hasKey: boolean }) {
           </Button>
         </div>
         {preview ? (
-          <div className="space-y-2 border border-border p-2" data-testid="tts-paste-result">
+          <div className="space-y-2 rounded-md border border-border p-2" data-testid="tts-paste-result">
             <ul className="max-h-48 space-y-0.5 overflow-y-auto text-xs">
               {preview.entries.map((entry, i) => {
                 const bad = entry.status === "badName" || entry.status === "badVoice" || entry.status === "badFormat";

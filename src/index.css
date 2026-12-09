@@ -57,6 +57,16 @@
      matching the text-[11px] / text-[10px] they replace. */
   --text-2xs: 0.6875rem;
   --text-3xs: 0.625rem;
+  /* No rendered shadows or blur anywhere (they cost GPU/CPU in a window that repaints constantly). Every shadow-*
+     utility resolves to nothing; depth comes from borders, surface tints and rounded corners instead. Inset bars
+     drawn with arbitrary shadow-[inset_…] values are unaffected. */
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-md: 0 0 #0000;
+  --shadow-lg: 0 0 #0000;
+  --shadow-xl: 0 0 #0000;
+  --shadow-2xl: 0 0 #0000;
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -68,8 +78,8 @@
 
 /* ---------------------------------------------------------------- themes */
 /* Every theme sets only the 19 tokens from docs/redesign/THEMES.md (as --zc-*), mirrored in src/lib/themeTokens.ts
-   and checked by themeContrast.test.ts. This block maps them onto the names the components use. Flat look: square
-   corners, no textures or glows. The mapping also runs on any element with its own data-skin (the theme cards), so a
+   and checked by themeContrast.test.ts. This block maps them onto the names the components use. Soft look: rounded
+   corners, depth from borders and surface tints, no shadows, blur, textures or glows. The mapping also runs on any element with its own data-skin (the theme cards), so a
    card shows its own theme and not the one that is active. */
 
 :root,
@@ -94,7 +104,7 @@
   --border: var(--zc-border);
   --input: var(--zc-border);
   --ring: var(--zc-focus);
-  --radius: 0rem;
+  --radius: 0.5rem;
   --sidebar: var(--zc-surface);
   --sidebar-foreground: var(--zc-text);
   --sidebar-primary: var(--zc-accent);
@@ -455,6 +465,19 @@
   }
 }
 
+/* Grid panes are rounded cards on the gap tint: a border and rounded corners, no shadow. `clip` (not hidden) so
+   the panes don't become scroll containers; the composer's pop-up lists are fixed-position and still escape. */
+.zc-pane-grid > * {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: clip;
+}
+
+/* Toasts: sonner draws its own drop shadow; a border carries the edge instead. */
+[data-sonner-toast] {
+  box-shadow: none !important;
+}
+
 /* Set for a frame while the theme changes (applySkinToDocument) so colours swap at once instead of fading. */
 .zc-theme-swap,
 .zc-theme-swap * {
@@ -513,13 +536,14 @@
     transform: rotate(3deg) translateY(-1px);
   }
 }
+/* Eyes blink brighter: an opacity pulse, not a drop-shadow filter (no per-frame blur). */
 @keyframes gecko-eye-glow {
   0%,
   100% {
-    filter: drop-shadow(0 0 0 transparent);
+    opacity: 1;
   }
   50% {
-    filter: drop-shadow(0 0 2.5px var(--mascot-eye));
+    opacity: 0.7;
   }
 }
 @keyframes gecko-leg-a {

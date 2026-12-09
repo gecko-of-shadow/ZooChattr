@@ -53,7 +53,7 @@ export function QuickSwitcher() {
         role="dialog"
         aria-label="Switch channel"
         data-testid="quick-switch-dialog"
-        className="w-[min(28rem,calc(100vw-2rem))] rounded-xl bg-popover p-2 text-popover-foreground shadow-xl ring-1 ring-foreground/10"
+        className="w-[min(28rem,calc(100vw-2rem))] rounded-xl bg-popover p-2 text-popover-foreground ring-1 ring-foreground/10"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <input

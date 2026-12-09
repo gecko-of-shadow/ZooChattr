@@ -1,5 +1,5 @@
-/** Gap between chat panes (the design's 2px lines). */
-export const GRID_GAP = 2;
+/** Gap between chat panes: a tinted gutter that makes each pane read as its own rounded card. */
+export const GRID_GAP = 6;
 
 /** The views the bottom-left switch offers: 1 = Single, the rest are grids. */
 export const VIEW_SIZES = [1, 2, 3, 4, 6, 9] as const;
@@ -53,5 +53,5 @@ export function layoutViewGrid(view: ViewSize, areaWidth: number, areaHeight: nu
   const fill = Math.floor((areaHeight - gap * (fixed.rows - 1)) / fixed.rows);
   return { columns, rows, cellHeight: Math.max(VIEW_MIN_HEIGHT, fill) };
 }
-/** Outer padding around the whole grid: none, panes sit flush with the window edge. */
-export const GRID_EDGE = 0;
+/** Outer padding around the whole grid, matching the gap so edge panes are cards too. */
+export const GRID_EDGE = 6;

@@ -74,7 +74,7 @@ function RoomChips({ channel }: { channel: string }) {
       {chips.map(({ icon: Icon, label }) => (
         <span
           key={label}
-          className="inline-flex items-center gap-1 border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-muted-foreground"
+          className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-muted-foreground"
         >
           <Icon className="size-3" />
           {label}
@@ -190,7 +190,7 @@ function CompletionBar({
       data-testid="tab-complete"
       role="listbox"
       aria-label="Suggestions"
-      className="zoo-scroll fixed z-50 flex max-h-56 flex-col gap-0.5 overflow-y-auto overscroll-contain border border-border bg-popover p-1"
+      className="zoo-scroll fixed z-50 flex max-h-56 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1"
       style={{ left: box.left, width: box.width, bottom: box.bottom }}
     >
       {completion.matches.map((match, i) => {

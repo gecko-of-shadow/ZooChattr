@@ -15,7 +15,7 @@ function SettingsGear() {
     <Button
       variant={settingsOpen ? "default" : "ghost"}
       size="icon-sm"
-      className={cn("size-8 shrink-0 border", settingsOpen ? "border-primary" : "border-border")}
+      className={cn("size-8 shrink-0 rounded-lg border", settingsOpen ? "border-primary" : "border-border")}
       onClick={() => (settingsOpen ? useUi.setState({ settingsOpen: false }) : void openSettings())}
       aria-label="Settings"
       aria-expanded={settingsOpen}
