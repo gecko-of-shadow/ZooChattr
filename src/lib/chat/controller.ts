@@ -772,7 +772,8 @@ class ChatController {
   // ---------------------------------------------------------------- sending
 
   send(channel: string, raw: string, reply?: { id: string; login: string; displayName: string; text: string }): ActionResult {
-    const text = raw.trim();
+    // Line breaks (a paste, an inserted snippet) become spaces: IRC sends one line per message.
+    const text = raw.replace(/[\r\n\0]+/g, " ").trim();
     if (!text) return { ok: false };
     if (!this.session || !this.write) return { ok: false, error: "Log in with Twitch to chat. Reading works without it." };
     const view = get().channels[channel];

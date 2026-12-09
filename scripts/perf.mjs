@@ -2,6 +2,8 @@
 //   node scripts/perf.mjs            (PERF_SHA names the output file, PERF_HEAVY_RATE sets busy msgs/s per channel)
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 
@@ -59,7 +61,7 @@ async function cpuWindow(ms) {
 }
 
 async function open(channels, extra = {}) {
-  profileDir = `C:\\Users\\Bran\\AppData\\Local\\Temp\\zoo-perf-${channels.length}-${Date.now()}`;
+  profileDir = path.join(os.tmpdir(), `zoo-perf-${channels.length}-${Date.now()}`);
   const context = await chromium.launchPersistentContext(profileDir, {
     executablePath: chromePath,
     headless: true,

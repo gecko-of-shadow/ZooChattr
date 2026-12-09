@@ -136,6 +136,8 @@ export class IrcConnection {
 
   sendRaw(line: string): boolean {
     if (!this.ws || this.ws.readyState !== 1 || this._status !== "connected") return false;
+    // One call is one IRC line. CR, LF or NUL inside it would start a second command.
+    if (/[\r\n\0]/.test(line)) return false;
     this.ws.send(`${line}\r\n`);
     return true;
   }

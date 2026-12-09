@@ -1061,6 +1061,9 @@ describe("chat controller view and history", () => {
       chat.send("geckotown", "hello", { id: parent, login: "ada", displayName: "Ada", text: "yo there" }).ok,
     ).toBe(true);
     expect(sent).toEqual([{ channel: "geckotown", text: "hello", reply: parent }]);
+    sent.length = 0;
+    expect(chat.send("geckotown", "line one\r\nJOIN #other").ok).toBe(true);
+    expect(sent).toEqual([{ channel: "geckotown", text: "line one JOIN #other", reply: undefined }]);
     await vi.advanceTimersByTimeAsync(100);
     const row = useChat.getState().channels.geckotown.messages[0];
     expect(row?.reply).toEqual({ login: "ada", displayName: "Ada", text: "yo there" });
