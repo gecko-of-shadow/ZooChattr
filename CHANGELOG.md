@@ -2,6 +2,16 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [0.7.11] - 2026-12-09
+
+### Changed
+
+- Settings: each page opens with an icon, a title and a one-line summary; settings sit in filled cards grouped by topic; the section list has icons.
+- Settings: searching with no results shows what you typed and a Clear search button; "no match" no longer pushes a section's count off the edge.
+- Settings: the Auto theme picks are labelled Light mode and Dark mode; Per channel shows a clear empty state; arrow keys move between choice buttons.
+- Chat view: hanging indent for wrapped messages, a framed focused pane, channel avatars in pane headers and row polish.
+- A softer, more modern look across the app with shared visual tokens.
+
 ## [0.7.10] - 2026-12-09
 
 ### Fixed
