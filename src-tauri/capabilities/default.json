@@ -31,6 +31,8 @@
     "allow-apply-update",
     "allow-open-settings-window-cmd",
     "allow-tts-key-saved",
+    "allow-tts-key-check",
+    "allow-tts-key-clear",
     "allow-tts-speak"
   ]
 }

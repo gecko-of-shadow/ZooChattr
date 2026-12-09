@@ -24,10 +24,11 @@ describe("Tauri command permissions", () => {
     }
   });
 
-  it("lets the main window speak and the Settings window save the TTS key", () => {
+  // Settings opens in two places: the popout window and a dialog inside the main window (0.7.9 missed the dialog).
+  it("lets both Settings surfaces save and remove the TTS key, and the main window speak", () => {
     const main = mainCapability.permissions;
     const settings = settingsCapability.permissions;
-    expect(main).toEqual(expect.arrayContaining(["allow-tts-speak", "allow-tts-key-saved"]));
+    expect(main).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
     expect(settings).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
   });
 });
