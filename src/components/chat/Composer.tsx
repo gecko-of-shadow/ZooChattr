@@ -712,7 +712,14 @@ export function Composer({ channel, compact = false }: { channel: string | null;
               aria-controls={completion ? listId : undefined}
               aria-expanded={tabComplete ? !!completion : undefined}
               aria-activedescendant={completion ? `${listId}-${completion.index}` : undefined}
-              className={cn("h-8 bg-background pr-12 transition-none", compact ? "text-[13px]" : "text-sm")}
+              className={cn(
+                "h-8 bg-background transition-none",
+                // A softer focus halo than the default thick ring: the box is focused most of the time while chatting.
+                // The border still turns the focus colour, so focus stays easy to see.
+                "focus-visible:ring-2 focus-visible:ring-ring/35",
+                length > 400 && "pr-12",
+                compact ? "text-[13px]" : "text-sm",
+              )}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
