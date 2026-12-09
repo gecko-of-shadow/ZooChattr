@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [0.7.10] - 2026-12-09
+
+### Fixed
+
+- Saving the text-to-speech key from Settings opened inside the main window (the gear) no longer fails with "Command tts_key_check not allowed by ACL". 0.7.9 only fixed the Settings popout window.
+
 ## [0.7.9] - 2026-12-08
 
 ### Fixed
