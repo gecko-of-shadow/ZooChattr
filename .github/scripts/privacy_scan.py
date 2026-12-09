@@ -217,7 +217,8 @@ def scan_diff(
             new_line += 1
             continue
         if line.startswith("-"):
-            hits += record(old_path, old_line, line[1:], personal, secrets, seen)
+            # A removed line is leaving the tree. Flagging it would block the
+            # very change that deletes a leaked string.
             old_line += 1
             continue
         if old_line:

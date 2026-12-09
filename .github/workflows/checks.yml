@@ -55,6 +55,47 @@ jobs:
         working-directory: src-tauri
         run: cargo check
 
+  rust-windows:
+    name: Rust tests (Windows)
+    # The updater, startup shortcut and storage code is Windows-only, so Linux cargo check never compiles it.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # tauri::generate_context! wants frontendDist to exist; the tests don't need a real build.
+      - name: Placeholder frontend
+        shell: bash
+        run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
+
+      - name: Cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+  logger:
+    name: Logger tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: logger
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: logger/package-lock.json
+
+      - run: npm ci
+
+      - run: npm test
+
   privacy:
     name: Privacy
     runs-on: ubuntu-latest

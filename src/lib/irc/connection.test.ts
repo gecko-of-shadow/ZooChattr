@@ -104,6 +104,16 @@ describe("IrcConnection", () => {
     expect(socket.sent).toHaveLength(before);
   });
 
+  it("refuses a line with CR, LF or NUL so it can't smuggle a second command", async () => {
+    const { conn } = setup();
+    const socket = await connect(conn);
+    const before = socket.sent.length;
+    expect(conn.privmsg("xqc", "hi\r\nJOIN #other")).toBe(false);
+    expect(conn.sendRaw("PRIVMSG #xqc :a\nb")).toBe(false);
+    expect(conn.sendRaw("PRIVMSG #xqc :a\0b")).toBe(false);
+    expect(socket.sent).toHaveLength(before);
+  });
+
   it("answers server PINGs", async () => {
     const { conn } = setup();
     const socket = await connect(conn);
