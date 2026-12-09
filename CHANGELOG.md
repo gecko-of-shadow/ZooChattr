@@ -2,6 +2,30 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [0.7.10] - 2026-12-09
+
+### Fixed
+
+- Saving the text-to-speech key from Settings opened inside the main window (the gear) no longer fails with "Command tts_key_check not allowed by ACL". 0.7.9 only fixed the Settings popout window.
+
+## [0.7.9] - 2026-12-08
+
+### Fixed
+
+- Text to speech works: saving the Google key no longer fails with "Command tts_key_check not allowed by ACL", and the main window may now speak. The four text-to-speech commands were missing from the app's command permissions. A test now checks that every command the app calls is permitted.
+
+## [0.7.8] - 2026-12-08
+
+### Added
+
+- Text to speech with Google Cloud Chirp 3 HD voices, ported from Curlytail. Settings → Text to speech takes a Google Cloud API key (kept in Windows Credential Manager, checked with a short test clip when saved), and a speaker button on each chat's header reads that chat aloud. Each chatter gets one of the 30 voices no one else has; you can give chosen chatters their own voice, one at a time or by pasting a list. Emotes, links, !commands, bots and your own messages are skipped by default. A key Google refuses pauses text to speech with plain advice.
+
+## [0.7.7] - 2026-11-18
+
+### Fixed
+
+- Emotes cope better with slow or failing emote servers: a picture that fails to download is tried again, a failed 7TV / BTTV / FFZ list is asked for again after 2 minutes (the wait for a list is 25 seconds, not 12), and remembered emote lists make room when the storage is full.
+
 ## [0.7.6] - 2026-11-15
 
 ### Fixed

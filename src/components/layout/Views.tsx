@@ -18,6 +18,7 @@ import { isFeatureOn } from "@/store/settings";
 import { closePicker, insertIntoComposer, openPicker, useUi, type PaneTarget } from "@/store/ui";
 import { ChannelAvatar } from "./ChannelAvatar";
 import { ChannelMenuPopup } from "./ChannelMenu";
+import { TtsToggle } from "./TtsToggle";
 import { ChannelPicker } from "./ChannelPicker";
 import { beginChannelDrag } from "./gridDrag";
 
@@ -337,6 +338,7 @@ function SingleHeader({ login }: { login: string }) {
         </span>
         <span className="flex-1" />
         <EmoteStatusNote channel={login} />
+        <TtsToggle login={login} name={view.displayName ?? login} />
         <PaneButtons
           pane="single"
           name={view.displayName ?? login}
@@ -469,6 +471,7 @@ function ChatBox({ login, index }: { login: string; index: number }) {
           <RoomIcons login={login} />
           <span className="flex-1" />
           <EmoteStatusNote channel={login} compact />
+          <TtsToggle login={login} name={name} />
           <PaneButtons
             pane={index}
             name={name}

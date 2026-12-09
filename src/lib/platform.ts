@@ -246,3 +246,37 @@ export async function clearChatHistory(channel?: string): Promise<void> {
 export async function finishExit(): Promise<void> {
   if (isTauri) await invoke("finish_exit");
 }
+
+// ---- text to speech (Google Chirp 3 HD). The key stays in the credential store, on the Rust side. ----
+
+/** What a Rust TTS call gave (`src-tauri/src/tts.rs` Outcome). `audio` is base64 MP3. */
+export type TtsOutcome =
+  | { kind: "ok"; audio: string }
+  | { kind: "noKey" }
+  | { kind: "unauthorized"; status: number; detail: string; reason?: string | null }
+  | { kind: "rateLimited"; retryAfter?: number | null }
+  | { kind: "error"; status?: number | null; detail: string; reason?: string | null };
+
+const NOT_DESKTOP: TtsOutcome = { kind: "error", status: null, detail: "Text to speech needs the desktop app" };
+
+/** Whether a Google key is saved. Never returns the key. */
+export async function ttsKeySaved(): Promise<boolean> {
+  if (isTauri) return invoke<boolean>("tts_key_saved");
+  return false;
+}
+
+/** Checks a newly typed key with a short clip; Rust saves it only when Google accepts it. */
+export async function ttsKeyCheck(key: string): Promise<TtsOutcome> {
+  if (isTauri) return invoke<TtsOutcome>("tts_key_check", { key });
+  return NOT_DESKTOP;
+}
+
+export async function ttsKeyClear(): Promise<void> {
+  if (isTauri) await invoke("tts_key_clear");
+}
+
+/** Speaks with the saved key. `voice` is a Chirp 3 HD short name. */
+export async function ttsSpeak(text: string, voice: string, rate: number): Promise<TtsOutcome> {
+  if (isTauri) return invoke<TtsOutcome>("tts_speak", { text, voice, rate });
+  return NOT_DESKTOP;
+}
