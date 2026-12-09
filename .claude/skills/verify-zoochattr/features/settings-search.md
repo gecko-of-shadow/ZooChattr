@@ -25,7 +25,7 @@ Preconditions:
 
 - **Open.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear`. Wait for `--testid settings-panel`. The heading text "Settings" is in the panel. The gear's `aria-expanded` is true. Screenshot `--out settings/open.png`.
 - **Section.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Window & startup"`. The keyboard shortcut list includes "Ctrl+G" and "Ctrl+Shift+H".
-- **Search hit.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Search settings" --value "mention sound"`. "Mention sound" is still on screen. A section with no match shows "no match" next to its name.
+- **Search hit.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Search settings" --value "mention sound"`. "Mention sound" is still on screen. A section with no match shows "no match" in place of its count.
 - **Search miss.** Fill `zzzz-not-a-setting`. Wait for `--testid settings-search-empty`. Screenshot `--out settings/empty.png`.
 - **Close.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Close settings"`. `settings-panel` is gone.
 

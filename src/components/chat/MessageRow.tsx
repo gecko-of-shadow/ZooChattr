@@ -138,7 +138,13 @@ function MessageRowInner({
   }, [message.text, message.twitchEmotes, message.channel, revision]);
 
   const time = prefs.showTimestamps ? (
-    <time className="mr-1.5 font-mono text-[0.78em] tabular-nums text-muted-foreground select-none">
+    <time
+      className={cn(
+        "mr-1.5 inline-block font-mono text-[0.78em] tabular-nums text-muted-foreground select-none",
+        // Mono digits: a fixed column keeps names lined up when the hour changes width in 12-hour time.
+        !prefs.use24h && "min-w-[8ch] text-right",
+      )}
+    >
       {formatTime(message.ts, prefs.use24h)}
     </time>
   ) : null;
@@ -195,6 +201,10 @@ function MessageRowInner({
             title={title}
             className="mr-1 inline-block size-[18px] -translate-y-px align-middle"
             loading="lazy"
+            // A badge that fails to load is dropped, not shown as a broken-image glyph next to the name.
+            onError={(event) => {
+              event.currentTarget.style.display = "none";
+            }}
           />
         );
       })
@@ -203,7 +213,7 @@ function MessageRowInner({
   return (
     <div
       className={cn(
-        "chat-row group relative px-3 py-[3px] leading-[1.6] break-words [overflow-wrap:anywhere]",
+        "chat-row chat-hang group relative py-1 pr-3 leading-[1.6] break-words [overflow-wrap:anywhere]",
         replyable && "pr-8",
         message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--mention)]",
         message.highlighted && !message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--zc-accent-2)]",
