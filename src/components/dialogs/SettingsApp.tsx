@@ -63,6 +63,7 @@ export function SettingsApp() {
         <div className="zoo-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
           <SettingsBody
             searchQuery={searchQuery}
+            onClearSearch={() => setSearchQuery("")}
             onRequestLogin={() => {
               void (async () => {
                 if (isTauri) {
