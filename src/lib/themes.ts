@@ -227,6 +227,12 @@ export function resolveSkin(skin: Skin, autoLight: ConcreteSkin, autoDark: Concr
 /** Puts a theme's colours on the page: `data-skin`, the `dark` class and native control colours. */
 export function applySkinToDocument(skin: ConcreteSkin, root: HTMLElement = document.documentElement): void {
   const light = THEMES[skin].surface === "light";
+  // Switching themes: hold every colour transition for a frame so buttons and inputs don't fade from the old
+  // theme's colours (half-switched controls looked broken for ~150 ms).
+  if (root.dataset.skin && root.dataset.skin !== skin && typeof requestAnimationFrame === "function") {
+    root.classList.add("zc-theme-swap");
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("zc-theme-swap")));
+  }
   root.dataset.skin = skin;
   root.classList.toggle("dark", !light);
   root.style.colorScheme = light ? "light" : "dark";

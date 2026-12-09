@@ -17,7 +17,7 @@ interface ErrorBoundaryProps {
 }
 
 const buttonClass =
-  "border border-border bg-background px-2 py-1 text-xs font-medium text-foreground outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
+  "rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
 
 /**
  * Keeps one failed part from blanking the whole window. The fallback is plain text and buttons on purpose: it reads

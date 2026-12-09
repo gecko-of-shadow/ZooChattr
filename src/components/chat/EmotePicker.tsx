@@ -107,7 +107,7 @@ const EmoteTile = memo(function EmoteTile({
         event.preventDefault();
         chat.updateSettings((s) => ({ favoriteEmotes: toggleInList(s.favoriteEmotes, emoteKey(emote)) }));
       }}
-      className="relative grid size-9 place-items-center border-2 border-transparent outline-none hover:border-accent-2 hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      className="relative grid size-9 place-items-center rounded-md border-2 border-transparent outline-none hover:border-accent-2 hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       style={{ contentVisibility: "auto", containIntrinsicSize: "36px 36px" }}
     >
       {failed ? (
@@ -301,7 +301,7 @@ export function EmotePicker({ channel, emotes, index, onPick, returnFocus, compa
         side="top"
         sideOffset={6}
         finalFocus={returnFocus}
-        className="w-[min(92vw,22.5rem)] gap-0 border border-border bg-surface p-0 shadow-none ring-0"
+        className="w-[min(92vw,22.5rem)] gap-0 overflow-hidden rounded-lg border border-border bg-surface p-0 shadow-none ring-0"
         data-testid="emote-picker"
       >
         <div className="relative p-2">

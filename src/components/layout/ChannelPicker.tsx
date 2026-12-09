@@ -334,7 +334,7 @@ export function ChannelPicker({ pane, label }: { pane: PaneTarget; label: string
             menuKeyRef.current = false;
             event.preventDefault();
           }}
-          className="h-7 min-w-0 flex-1 border border-input bg-background px-2 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
         />
       </div>
       <ContextMenuPrimitive.Root>

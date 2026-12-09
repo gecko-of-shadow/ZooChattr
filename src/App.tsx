@@ -39,7 +39,7 @@ function ChromeReveal() {
         type="button"
         size="sm"
         variant="secondary"
-        className="gap-1.5 shadow-lg"
+        className="gap-1.5 border-border"
         data-testid="show-chrome"
         onClick={() => chat.updateSettings({ chromeHidden: false })}
         title="Show the bottom bar (Ctrl+Shift+H)"
@@ -51,7 +51,7 @@ function ChromeReveal() {
         type="button"
         size="sm"
         variant={readOnly ? "default" : "secondary"}
-        className="gap-1.5 shadow-lg"
+        className="gap-1.5 border-border"
         data-testid="read-only-toggle"
         aria-pressed={readOnly}
         onClick={() => chat.updateSettings({ readOnly: !readOnly })}

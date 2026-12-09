@@ -41,7 +41,7 @@ export function ChannelMenuPopup({
         <ContextMenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           data-testid="channel-menu"
-          className="z-50 min-w-52 overflow-hidden border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none"
+          className="z-50 min-w-52 overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground outline-none"
         >
           <DropdownMenuItem onClick={() => openAlone(login, joined)}>
             <Maximize2 /> Open alone (view 1)

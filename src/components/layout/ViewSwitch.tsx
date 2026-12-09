@@ -29,7 +29,7 @@ export function ViewSwitch({ testIds = true, label = "View: how many chats" }: {
   };
 
   return (
-    <div role="radiogroup" aria-label={label} className="flex shrink-0 border border-border" onKeyDown={onKeyDown}>
+    <div role="radiogroup" aria-label={label} className="flex shrink-0 overflow-hidden rounded-lg border border-border" onKeyDown={onKeyDown}>
       {VIEW_SIZES.map((view, i) => (
         <button
           key={view}

@@ -1181,7 +1181,7 @@ function ThemeCard({ id }: { id: Skin }) {
         aria-pressed={skin === id}
         aria-label={`${option.name}: ${option.tag}`}
         className={cn(
-          "relative block w-full border p-0 text-left transition outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "relative block w-full overflow-hidden rounded-lg border p-0 text-left transition outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           skin === id ? "border-primary ring-2 ring-primary" : "border-border hover:border-foreground",
         )}
       >
@@ -1190,7 +1190,7 @@ function ThemeCard({ id }: { id: Skin }) {
             <Mascot skin={id} className="size-8" anim={skin === id ? "idle" : "none"} />
           ) : id === "auto" ? (
             // Auto: its light choice next to its dark choice.
-            <span className="grid size-8 grid-cols-2 overflow-hidden border border-border" aria-hidden>
+            <span className="grid size-8 grid-cols-2 overflow-hidden rounded-md border border-border" aria-hidden>
               <span data-skin={autoLight} className="grid grid-rows-2 bg-background">
                 <span />
                 <span className="bg-primary" />
@@ -1201,7 +1201,7 @@ function ThemeCard({ id }: { id: Skin }) {
               </span>
             </span>
           ) : (
-            <span className="grid size-8 grid-cols-2 grid-rows-2 overflow-hidden border border-border" aria-hidden>
+            <span className="grid size-8 grid-cols-2 grid-rows-2 overflow-hidden rounded-md border border-border" aria-hidden>
               <span className="bg-background" />
               <span className="bg-primary" />
               <span className="bg-accent-2" />
@@ -1230,7 +1230,7 @@ function AutoChoicesRow() {
       aria-label={label}
       value={value}
       onChange={(event) => onChange(event.target.value as ConcreteSkin)}
-      className="h-8 border border-border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {CONCRETE_SKINS.map((id) => (
         <option key={id} value={id}>
@@ -1634,7 +1634,7 @@ function ShortcutsReference() {
         {SHORTCUTS.map(([keys, what]) => (
           <Fragment key={keys}>
             <dt>
-              <kbd className="border border-border bg-background px-1.5 py-0.5 font-sans text-[11px]">{keys}</kbd>
+              <kbd className="rounded-sm border border-border bg-background px-1.5 py-0.5 font-sans text-[11px]">{keys}</kbd>
             </dt>
             <dd className="text-muted-foreground">{what}</dd>
           </Fragment>

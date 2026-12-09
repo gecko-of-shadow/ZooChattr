@@ -28,10 +28,10 @@ describe("layoutViewGrid", () => {
     expect(at(9)).toMatchObject({ columns: 3, rows: 3 });
   });
 
-  it("fills the area height exactly, 2px gaps included", () => {
-    expect(layoutViewGrid(4, 1600, 902).cellHeight).toBe(450);
-    expect(layoutViewGrid(9, 1600, 904).cellHeight).toBe(300);
-    expect(GRID_GAP).toBe(2);
+  it("fills the area height exactly, 6px gaps included", () => {
+    expect(layoutViewGrid(4, 1600, 906).cellHeight).toBe(450);
+    expect(layoutViewGrid(9, 1600, 912).cellHeight).toBe(300);
+    expect(GRID_GAP).toBe(6);
   });
 
   it("keeps every pane in a narrow window: fewer columns, then scroll", () => {

@@ -564,7 +564,7 @@ export function GridView() {
         </p>
       ) : null}
       <div
-        className="grid w-full justify-items-stretch"
+        className="zc-pane-grid grid w-full justify-items-stretch"
         style={{
           gap: GRID_GAP,
           gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,

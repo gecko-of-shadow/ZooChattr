@@ -53,7 +53,7 @@ export function QuickSwitcher() {
         role="dialog"
         aria-label="Switch channel"
         data-testid="quick-switch-dialog"
-        className="w-[min(28rem,calc(100vw-2rem))] rounded-xl bg-popover p-2 text-popover-foreground shadow-xl ring-1 ring-foreground/10"
+        className="w-[min(28rem,calc(100vw-2rem))] rounded-xl bg-popover p-2 text-popover-foreground ring-1 ring-foreground/10"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <input
@@ -105,7 +105,7 @@ export function QuickSwitcher() {
             </li>
           ) : null}
         </ul>
-        <div className="mt-1 flex items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+        <div className="mt-1 flex items-center justify-between gap-2 px-1 text-2xs text-muted-foreground">
           <span>Enter opens Single. Alt+Enter puts it in the active grid slot.</span>
           <button
             type="button"
