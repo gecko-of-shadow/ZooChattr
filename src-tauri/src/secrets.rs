@@ -6,6 +6,8 @@ use keyring::Entry;
 const ACCOUNT: &str = "twitch-session";
 /// READ_TOKEN for the chat logger (Settings → History server).
 const HISTORY_TOKEN: &str = "history-token";
+/// Google Cloud API key for text to speech (Settings → Text to speech).
+const TTS_KEY: &str = "tts-google-key";
 
 fn entry(account: &str) -> Result<Entry, String> {
     // Verify mode uses ZooChattr-verify so it never reads or deletes twitch-session.ZooChattr.
@@ -50,6 +52,18 @@ pub fn save_history_token(token: &str) -> Result<(), String> {
         return clear_from(HISTORY_TOKEN);
     }
     entry(HISTORY_TOKEN)?.set_password(token).map_err(|err| err.to_string())
+}
+
+pub fn load_tts_key() -> Result<Option<String>, String> {
+    load_from(TTS_KEY)
+}
+
+pub fn save_tts_key(key: &str) -> Result<(), String> {
+    entry(TTS_KEY)?.set_password(key.trim()).map_err(|err| err.to_string())
+}
+
+pub fn clear_tts_key() -> Result<(), String> {
+    clear_from(TTS_KEY)
 }
 
 /// Credential-store label shown in Settings. Verify mode adds the separate service name.

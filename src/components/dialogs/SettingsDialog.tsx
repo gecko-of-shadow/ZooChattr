@@ -14,6 +14,7 @@ import {
   TriangleAlert,
   Type,
   Upload,
+  Volume2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -36,6 +37,15 @@ import { normalizeChannelName } from "@/lib/twitch/messages";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { ViewSwitch } from "@/components/layout/ViewSwitch";
+import {
+  TTS_SECTION,
+  TtsChatterVoiceRows,
+  TtsEnableRow,
+  TtsFilterRows,
+  TtsKeyRow,
+  TtsVoiceRows,
+  useTtsKeySaved,
+} from "./TtsSettings";
 import { CONCRETE_SKINS, SKIN_ORDER, THEMES, type ConcreteSkin, type Skin } from "@/lib/themes";
 import { useTheme } from "@/lib/useTheme";
 import {
@@ -66,23 +76,42 @@ function useSettingsSearch(): SettingsSearchHelpers {
   return useContext(SettingsSearchContext);
 }
 
-/** False when one section shows on its own (the section list already names it): its heading is for screen readers only. */
+/** False when one section shows on its own: it gets a large page header. True (all sections, or searching): a compact label. */
 const SectionTitlesContext = createContext(true);
+
+/** Icon and one-line summary per section, for the section list and the page header. */
+const SECTION_META: Record<string, { icon: typeof Palette; blurb: string }> = {
+  Appearance: { icon: Palette, blurb: "Theme, text size and how chat rows look." },
+  "Chat & mentions": { icon: Type, blurb: "What shows in chat, what counts as a mention, and how you send." },
+  Emotes: { icon: Smile, blurb: "Emote sources, size, animation and typing helpers." },
+  "Per channel": { icon: Hash, blurb: "Turn features off for one channel without touching the rest." },
+  "Text to speech": { icon: Volume2, blurb: "Read chat aloud with Google's Chirp voices." },
+  "Window & startup": { icon: AppWindow, blurb: "Tray, startup, grid and keyboard shortcuts." },
+  "Account & history": { icon: KeyRound, blurb: "Your Twitch login and the chat ZooChattr keeps." },
+  "About & data": { icon: FolderOpen, blurb: "Updates, where your data lives, backups and reset." },
+};
 
 function Section({ icon: Icon, title, children }: { icon: typeof Palette; title: string; children: React.ReactNode }) {
   const { sectionVisible } = useSettingsSearch();
-  const showTitle = useContext(SectionTitlesContext);
+  const compact = useContext(SectionTitlesContext);
   if (!sectionVisible(title)) return null;
   return (
-    <section className="space-y-2.5" aria-label={title}>
-      <h3
-        className={cn(
-          "flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase",
-          !showTitle && "sr-only",
-        )}
-      >
-        <Icon className="size-3.5" /> {title}
-      </h3>
+    <section className={compact ? "space-y-3" : "space-y-6"} aria-label={title}>
+      {compact ? (
+        <h3 className="flex items-center gap-2 border-b border-border pb-2 text-sm font-semibold text-foreground">
+          <Icon className="size-4 text-primary" aria-hidden /> {title}
+        </h3>
+      ) : (
+        <header className="flex items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary" aria-hidden>
+            <Icon className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-xl font-semibold text-foreground">{title}</h3>
+            {SECTION_META[title] ? <p className="text-sm text-muted-foreground">{SECTION_META[title].blurb}</p> : null}
+          </div>
+        </header>
+      )}
       {children}
     </section>
   );
@@ -93,16 +122,19 @@ function Group({ section, ids, title, children }: { section: string; ids: string
   const { rowVisible } = useSettingsSearch();
   if (!ids.some((id) => rowVisible(section, id))) return null;
   return (
-    <div className="space-y-3">
-      <h4 className="text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">{title}</h4>
-      {children}
+    <div className="space-y-2">
+      <h4 className="px-1 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">{title}</h4>
+      {/* One filled card per group; each row is padded and split from the next by a hairline. */}
+      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-2 shadow-sm [&>*]:px-4 [&>*]:py-3.5">
+        {children}
+      </div>
     </div>
   );
 }
 
 /** Two columns once the settings area is wide enough (container query), one column otherwise. */
 function Columns({ children }: { children: React.ReactNode }) {
-  return <div className="grid gap-x-8 gap-y-6 @3xl:grid-cols-2">{children}</div>;
+  return <div className="grid gap-x-8 gap-y-8 @3xl:grid-cols-2">{children}</div>;
 }
 
 /** Hide a settings control when search does not match; never changes its value. */
@@ -127,6 +159,19 @@ function ToggleRow({ id, label, hint, setting }: { id: string; label: string; hi
   );
 }
 
+/** Arrow keys move the choice inside a radiogroup of buttons, and focus follows it (WAI-ARIA radio pattern). */
+function onRadioKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+  if (!step) return;
+  const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='radio']")];
+  const at = radios.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  event.preventDefault();
+  const next = radios[(at + step + radios.length) % radios.length];
+  next.focus();
+  next.click();
+}
+
 /** A row of pill buttons where exactly one is chosen. */
 function Choice<T extends string | number>({
   label,
@@ -142,13 +187,14 @@ function Choice<T extends string | number>({
   return (
     <div className="flex items-center justify-between gap-4">
       <span className="text-sm">{label}</span>
-      <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label={label}>
+      <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label={label} onKeyDown={onRadioKeyDown}>
         {options.map((option) => (
           <button
             key={String(option.value)}
             type="button"
             role="radio"
             aria-checked={value === option.value}
+            tabIndex={value === option.value ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cn(
               "h-6.5 rounded-md px-2.5 text-xs font-medium",
@@ -284,13 +330,15 @@ function TextSizeRow() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm">Text size</span>
         <div className="flex items-center gap-1.5">
-          <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="Text size presets">
-            {TEXT_SIZE_PRESETS.map((preset) => (
+          <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="Text size presets" onKeyDown={onRadioKeyDown}>
+            {TEXT_SIZE_PRESETS.map((preset, index) => (
               <button
                 key={preset.label}
                 type="button"
                 role="radio"
                 aria-checked={textSize === preset.px}
+                // A custom size matches no preset; the first one then takes Tab so the group stays reachable.
+                tabIndex={textSize === preset.px || (index === 0 && !TEXT_SIZE_PRESETS.some((p) => p.px === textSize)) ? 0 : -1}
                 onClick={() => chat.updateSettings({ textSize: preset.px })}
                 className={cn(
                   "h-6.5 rounded-md px-2 text-xs font-medium",
@@ -601,7 +649,7 @@ function EmotesSection() {
   return (
     <Section icon={Smile} title="Emotes">
       <Columns>
-      <div className="space-y-6">
+      <div className="space-y-8">
       <Group section="Emotes" ids={["sources"]} title="Sources">
         <Searchable section="Emotes" id="sources">
           <div className="space-y-2">
@@ -658,7 +706,7 @@ function EmotesSection() {
         </Searchable>
       </Group>
       </div>
-      <div className="space-y-6">
+      <div className="space-y-8">
       <Group section="Emotes" ids={["preview", "tab", "picker"]} title="Typing and picker">
         <Searchable section="Emotes" id="preview">
           <ToggleRow id="pref-preview" label="Preview on hover" hint="Point at an emote to see it big with its name and source" setting="emotePreview" />
@@ -785,7 +833,11 @@ function ChannelOverridesSection() {
             </div>
           ) : null}
           {names.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No per-channel overrides yet.</p>
+            <div className="flex flex-col items-center gap-1 rounded-lg border border-dashed border-border px-4 py-6 text-center">
+              <Hash className="size-5 text-muted-foreground" aria-hidden />
+              <p className="text-sm">No per-channel overrides yet</p>
+              <p className="text-xs text-muted-foreground">Add a channel above to turn features off just for it.</p>
+            </div>
           ) : (
             <div className="space-y-3">
               {names.map((channel) => {
@@ -1189,12 +1241,21 @@ function AutoChoicesRow() {
   );
   return (
     <Searchable section="Appearance" id="auto-choices">
-      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span>Auto: when Windows is light use</span>
-        {select(light, (skin) => chat.updateSettings({ autoLightSkin: skin }), "Auto theme while Windows is light")}
-        <span>· when dark use</span>
-        {select(dark, (skin) => chat.updateSettings({ autoDarkSkin: skin }), "Auto theme while Windows is dark")}
-        <span>· switches live</span>
+      <div className="space-y-2 rounded-xl border border-border bg-surface-2 px-4 py-3.5 shadow-sm">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm">Auto theme</span>
+          <span className="text-xs text-muted-foreground">Auto follows Windows light and dark mode and switches as soon as Windows does.</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            <span className="text-muted-foreground">Light mode</span>
+            {select(light, (skin) => chat.updateSettings({ autoLightSkin: skin }), "Auto theme while Windows is light")}
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="text-muted-foreground">Dark mode</span>
+            {select(dark, (skin) => chat.updateSettings({ autoDarkSkin: skin }), "Auto theme while Windows is dark")}
+          </label>
+        </div>
       </div>
     </Searchable>
   );
@@ -1301,10 +1362,13 @@ export function SettingsBody({
   onRequestLogin,
   searchQuery = "",
   activeSection,
+  onClearSearch,
 }: {
   onRequestLogin: () => void;
   searchQuery?: string;
   activeSection?: string;
+  /** Shown as a Clear search button when nothing matches. */
+  onClearSearch?: () => void;
 }) {
   const search = useMemo(() => settingsSearchHelpers(searchQuery), [searchQuery]);
   const searching = searchQuery.trim() !== "";
@@ -1315,14 +1379,24 @@ export function SettingsBody({
       <SectionTitlesContext.Provider value={!activeSection || searching}>
       <div className="space-y-8">
         {!search.hasMatches ? (
-          <p className="text-sm text-muted-foreground" data-testid="settings-search-empty">
-            No settings match
-          </p>
+          <div
+            className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-10 text-center"
+            data-testid="settings-search-empty"
+          >
+            <Search className="size-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm font-medium">No settings match “{searchQuery.trim()}”</p>
+            <p className="text-xs text-muted-foreground">Try a shorter word, like “sound”, “emote” or “theme”.</p>
+            {onClearSearch ? (
+              <Button type="button" variant="outline" size="sm" className="mt-1" onClick={onClearSearch}>
+                Clear search
+              </Button>
+            ) : null}
+          </div>
         ) : null}
 
         {show("Appearance") ? (
           <Section icon={Palette} title="Appearance">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <ThemePicker />
               <Group section="Appearance" ids={["text-size", "timestamps", "24h", "badges", "zebra"]} title="Text and rows">
                 <Searchable section="Appearance" id="text-size">
@@ -1350,7 +1424,7 @@ export function SettingsBody({
         {show("Chat & mentions") ? (
           <Section icon={Type} title="Chat & mentions">
             <Columns>
-              <div className="space-y-6">
+              <div className="space-y-8">
                 <Group section="Chat & mentions" ids={["deleted", "highlight"]} title="Messages">
                   <Searchable section="Chat & mentions" id="deleted">
                     <ToggleRow
@@ -1376,7 +1450,7 @@ export function SettingsBody({
                   </Searchable>
                 </Group>
               </div>
-              <div className="space-y-6">
+              <div className="space-y-8">
                 <Group section="Chat & mentions" ids={["confirm-channel", "read-only"]} title="Sending">
                   <Searchable section="Chat & mentions" id="confirm-channel">
                     <ToggleRow
@@ -1409,9 +1483,11 @@ export function SettingsBody({
 
         {show("Per channel") ? <ChannelOverridesSection /> : null}
 
+        {show(TTS_SECTION) ? <TtsSection /> : null}
+
         {show("Window & startup") ? (
           <Section icon={AppWindow} title="Window & startup">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <Group section="Window & startup" ids={["tray", "startup"]} title="Window">
                 <Searchable section="Window & startup" id="tray">
                   <ToggleRow
@@ -1444,7 +1520,7 @@ export function SettingsBody({
 
         {show("Account & history") ? (
           <Section icon={KeyRound} title="Account & history">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <Group section="Account & history" ids={["login", "client-id"]} title="Twitch account">
                 <AccountRow onRequestLogin={onRequestLogin} />
                 <Searchable section="Account & history" id="client-id">
@@ -1471,7 +1547,7 @@ export function SettingsBody({
 
         {show("About & data") ? (
           <Section icon={FolderOpen} title="About & data">
-            <div className="space-y-6">
+            <div className="space-y-8">
               <Group section="About & data" ids={["auto-updates", "check-now"]} title="Updates">
                 <UpdateRow />
               </Group>
@@ -1485,6 +1561,45 @@ export function SettingsBody({
       </div>
       </SectionTitlesContext.Provider>
     </SettingsSearchContext.Provider>
+  );
+}
+
+/** Settings → Text to speech (Google Chirp 3 HD voices, ported from Curlytail). */
+function TtsSection() {
+  const [hasKey, setHasKey] = useTtsKeySaved();
+  const S = TTS_SECTION;
+  return (
+    <Section icon={Volume2} title={S}>
+      <Columns>
+        <div className="space-y-8">
+          <Group section={S} ids={["tts-key", "tts-on"]} title="Setup">
+            <Searchable section={S} id="tts-key">
+              <TtsKeyRow hasKey={hasKey} setHasKey={setHasKey} />
+            </Searchable>
+            <Searchable section={S} id="tts-on">
+              <TtsEnableRow hasKey={hasKey} />
+            </Searchable>
+          </Group>
+          <Group section={S} ids={["tts-voices"]} title="Voices">
+            <Searchable section={S} id="tts-voices">
+              <TtsVoiceRows hasKey={hasKey} />
+            </Searchable>
+          </Group>
+        </div>
+        <div className="space-y-8">
+          <Group section={S} ids={["tts-filters"]} title="What is read">
+            <Searchable section={S} id="tts-filters">
+              <TtsFilterRows />
+            </Searchable>
+          </Group>
+          <Group section={S} ids={["tts-chatters"]} title="Chatter voices">
+            <Searchable section={S} id="tts-chatters">
+              <TtsChatterVoiceRows hasKey={hasKey} />
+            </Searchable>
+          </Group>
+        </div>
+      </Columns>
+    </Section>
   );
 }
 
@@ -1600,7 +1715,7 @@ export function SettingsDialog() {
         </Button>
       </header>
       <div className="flex min-h-0 flex-1 max-md:flex-col">
-        <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:flex-row max-md:overflow-x-auto max-md:border-b md:w-52 md:border-r">
+        <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:flex-row max-md:overflow-x-auto max-md:border-b md:w-60 md:border-r">
           <ul className="flex md:flex-col">
             {SETTINGS_SEARCH_CATALOG.map((section) => {
               const current = !searching && active === section.title;
@@ -1623,14 +1738,21 @@ export function SettingsDialog() {
                       !matches && "text-muted-foreground",
                     )}
                   >
-                    <span>
+                    <span className="flex items-center gap-2.5">
+                      {(() => {
+                        const NavIcon = SECTION_META[section.title]?.icon;
+                        return NavIcon ? <NavIcon className={cn("size-4 shrink-0", current ? "text-primary" : "text-muted-foreground")} aria-hidden /> : null;
+                      })()}
                       {section.title}
-                      {!matches ? <span className="ml-1.5 text-[11px]">· no match</span> : null}
                     </span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {section.count}
-                      <span className="sr-only"> settings</span>
-                    </span>
+                    {matches ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {section.count}
+                        <span className="sr-only"> settings</span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">no match</span>
+                    )}
                   </button>
                 </li>
               );
@@ -1642,6 +1764,10 @@ export function SettingsDialog() {
           <SettingsBody
             searchQuery={searchQuery}
             activeSection={active}
+            onClearSearch={() => {
+              setSearchQuery("");
+              document.querySelector<HTMLInputElement>("[data-testid='settings-search']")?.focus();
+            }}
             onRequestLogin={() => useUi.setState({ settingsOpen: false, loginOpen: true })}
           />
         </div>

@@ -21,7 +21,7 @@ Preconditions:
 - Desktop doctor and `geckotown` joined. The override list only offers channels you have added.
 
 - **Open.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Per channel"`.
-- **Add the channel.** Choose the quick-add button `#geckotown` (or fill "Channel for feature overrides" with `geckotown` and choose "Add"). A block `data-testid=channel-override-geckotown` is shown. The page starts with "No per-channel overrides yet."
+- **Add the channel.** Choose the quick-add button `#geckotown` (or fill "Channel for feature overrides" with `geckotown` and choose "Add"). A block `data-testid=channel-override-geckotown` is shown. The page starts with "No per-channel overrides yet".
 - **Turn off the emote menu there.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --id override-geckotown-emotePicker`. The switch is the "Emote menu" row inside that block. `side-effect` shows `channelOverrides.geckotown` containing `"emotePicker"`, and top-level `emotePicker` still true.
 - **See it.** Close Settings, unlock the message box for `#geckotown`. The smiley button (`emote-picker-button`) is absent in that channel and the global Emotes switch is still on. Screenshot `--out per-channel/no-picker.png`.
 

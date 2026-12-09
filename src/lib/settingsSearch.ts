@@ -209,6 +209,39 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
     ],
   },
   {
+    title: "Text to speech",
+    count: 5,
+    rows: [
+      {
+        id: "tts-key",
+        label: "Google Cloud API key",
+        hint: "Chirp 3 HD voices from Google Cloud Text-to-Speech. TTS key, kept in the credential store. Saving plays a short test clip.",
+      },
+      {
+        id: "tts-on",
+        label: "Read chat aloud",
+        hint: "TTS. Then click the speaker on a chat's header to read that chat. Only new messages are read.",
+      },
+      {
+        id: "tts-voices",
+        label: "Voices",
+        hint: "One voice per chatter or the same for everyone. Test voice, speed and volume.",
+        choices: ["One per chatter", "Same for everyone"],
+      },
+      {
+        id: "tts-filters",
+        label: "What is read",
+        hint: "Say the chatter's name, skip emotes, skip links, skip !commands, skip my own messages, longest message, never read these chatters, queue when chat is busy.",
+        choices: ["Queue (up to 8)", "Newest only"],
+      },
+      {
+        id: "tts-chatters",
+        label: "Chatter voices",
+        hint: "Give a chatter a voice of their own. Paste a list, copy list.",
+      },
+    ],
+  },
+  {
     title: "Window & startup",
     count: 3,
     rows: [
