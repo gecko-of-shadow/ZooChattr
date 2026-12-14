@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [Unreleased]
+
+### Fixed
+
+- Chat said while ZooChattr was closed is filled in again without a history server read token. When your own history server can't be asked (no read token saved, or it doesn't record that channel), ZooChattr now asks the public recent-messages service (recent-messages.robotty.de, 24 hours, newest 800 lines per channel). Before, the built-in history server address without a token silently skipped the fill. Switch it off in Settings → Account & history → Fill in from recent-messages.
+
 ## [0.7.11] - 2026-12-09
 
 ### Changed

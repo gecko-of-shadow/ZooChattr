@@ -119,7 +119,7 @@ describe("settings catalog", () => {
     expect(filterSection(window!, "hide sidebar")).toBeNull();
   });
 
-  it("has the 8 sections with 40 settings in all", () => {
+  it("has the 8 sections with 41 settings in all", () => {
     expect(SETTINGS_SEARCH_CATALOG.map((s) => [s.title, s.count])).toEqual([
       ["Appearance", 6],
       ["Chat & mentions", 9],
@@ -127,13 +127,13 @@ describe("settings catalog", () => {
       ["Per channel", 1],
       ["Text to speech", 5],
       ["Window & startup", 3],
-      ["Account & history", 4],
+      ["Account & history", 5],
       ["About & data", 1],
     ]);
-    expect(SETTINGS_SEARCH_CATALOG.reduce((sum, s) => sum + (s.count ?? 0), 0)).toBe(40);
+    expect(SETTINGS_SEARCH_CATALOG.reduce((sum, s) => sum + (s.count ?? 0), 0)).toBe(41);
   });
 
-  it("finds each of the 40 settings by its name, in its own section", () => {
+  it("finds each of the 41 settings by its name, in its own section", () => {
     // [what someone types, section, row that must show]
     const all: [string, string, string][] = [
       ["theme", "Appearance", "crested"],
@@ -174,10 +174,11 @@ describe("settings catalog", () => {
       ["remember chat history", "Account & history", "history"],
       ["history server", "Account & history", "history-server"],
       ["read token", "Account & history", "history-server"],
+      ["recent-messages", "Account & history", "public-history"],
       ["client id", "Account & history", "client-id"],
       ["check for updates automatically", "About & data", "auto-updates"],
     ];
-    expect(all).toHaveLength(40);
+    expect(all).toHaveLength(41);
     for (const [query, title, id] of all) {
       const section = SETTINGS_SEARCH_CATALOG.find((s) => s.title === title)!;
       const result = filterSection(section, query);

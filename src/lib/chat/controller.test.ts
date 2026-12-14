@@ -90,6 +90,8 @@ function seed(options: {
   gridChannels: string[];
   channels: string[];
   remember?: boolean;
+  /** The public recent-messages fallback; off unless a test asks for it, so no test reaches it by accident. */
+  publicHistory?: boolean;
 }): void {
   useChat.setState({
     settings: {
@@ -99,6 +101,7 @@ function seed(options: {
       mode: options.mode,
       focused: options.focused,
       rememberChatHistory: options.remember ?? false,
+      publicRecentMessages: options.publicHistory ?? false,
     },
     channels: Object.fromEntries(options.channels.map((name) => [name, { ...newChannelView(name), status: "joined" as const }])),
   });
@@ -782,6 +785,90 @@ describe("chat controller view and history", () => {
     expect(asked).toEqual([]);
     expect(fills).toHaveLength(1);
     expect((fills[0].error as { problem?: string }).problem).toBe("unauthorized");
+  });
+
+  it("fills in from public recent-messages when no read token is saved for the built-in server", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true, publicHistory: true });
+    const built = config as { builtInHistoryServer: string };
+    const before = built.builtInHistoryServer;
+    built.builtInHistoryServer = "https://logger.test";
+    const now = Date.now();
+    const saved = { ...line("geckotown", "before quitting", "saved-1"), ts: now - 10 * 60 * 60_000 };
+    memory.set("zoochattr.chat.geckotown", `${JSON.stringify(saved)}\n`);
+    const asked: { url: URL; auth: string | null }[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push({ url: new URL(String(input)), auth: new Headers(init?.headers).get("Authorization") });
+      // Like the real service on a first request: 200, channel_not_joined, and lines anyway.
+      return new Response(
+        JSON.stringify({
+          messages: [serverLine("gap-1", now - 3 * 60 * 60_000, "said while closed")],
+          error: "not joined",
+          error_code: "channel_not_joined",
+        }),
+        { status: 200 },
+      );
+    });
+    const internal = chat as unknown as ServerInternals;
+    const warned = vi.spyOn(toast, "warning");
+    try {
+      await internal.restoreHistory(["geckotown"]);
+      internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+      expect(asked).toHaveLength(1);
+      expect(asked[0].url.origin).toBe("https://recent-messages.robotty.de");
+      expect(asked[0].url.pathname).toBe("/api/v2/recent-messages/geckotown");
+      expect(asked[0].url.searchParams.get("after")).toBe(String(saved.ts - 120_000));
+      expect(asked[0].url.searchParams.get("hide_moderated_messages")).toBe("true");
+      expect(asked[0].auth).toBeNull();
+      const messages = useChat.getState().channels.geckotown.messages;
+      expect(messages.map((message) => message.id.startsWith("hist-boundary:") ? "|" : message.kind === "system" ? "note" : message.id)).toEqual([
+        "saved-1",
+        "note",
+        "gap-1",
+        "|",
+      ]);
+      expect(messages[1].text).toBe("Filled in 1 message from recent-messages.");
+      expect(warned).not.toHaveBeenCalled();
+    } finally {
+      built.builtInHistoryServer = before;
+    }
+  });
+
+  it("asks recent-messages for a channel your own logger doesn't record, and stays quiet when it's down", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true, publicHistory: true });
+    useHistoryServer();
+    const asked: string[] = [];
+    let publicDown = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      asked.push(url.origin);
+      if (url.origin === "https://logger.test") {
+        return new Response(JSON.stringify({ messages: [], error: "not recorded", error_code: "channel_not_joined" }), { status: 404 });
+      }
+      if (publicDown) throw new TypeError("Failed to fetch");
+      return serverAnswer([serverLine("gap-1", Date.now() - 1_000, "said while closed")]);
+    });
+    const internal = chat as unknown as ServerInternals;
+    const warned = vi.spyOn(toast, "warning");
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+    expect(asked).toEqual(["https://logger.test", "https://recent-messages.robotty.de"]);
+    expect(useChat.getState().channels.geckotown.messages.some((message) => message.id === "gap-1")).toBe(true);
+
+    publicDown = true;
+    internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+    expect(warned).not.toHaveBeenCalled();
+    expect(quiet).toHaveBeenCalled();
+  });
+
+  it("never asks recent-messages when it's switched off", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      return serverAnswer([]);
+    });
+    expect(await (chat as unknown as ServerInternals).fetchServerHistory(["geckotown"])).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   it("fetches a channel's emotes again once they're an hour old, one channel per tick", () => {

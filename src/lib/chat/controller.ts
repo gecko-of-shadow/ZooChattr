@@ -10,8 +10,10 @@ import {
   fillNote,
   mergeServerMessages,
   newestTwitchTime,
+  PUBLIC_RECENT_MESSAGES,
   serverMessages,
   type FillResult,
+  type FillSource,
 } from "@/lib/chat/remoteHistory";
 import { channelOnScreen, readMarkerAfterFocus } from "@/lib/chat/visibility";
 import { FRESH_FOR } from "@/lib/emotes/cache";
@@ -94,8 +96,16 @@ export interface ActionResult {
   error?: string;
 }
 
-/** What the history server sent for one channel: lines, null when it doesn't record that channel, or why it failed. */
-type ServerFill = { channel: string; result: FillResult | null } | { channel: string; error: unknown };
+/**
+ * What came back for one channel: lines (null when nothing could be asked), where they came from, and why
+ * your own history server failed, if it did (the public service may still have filled in).
+ */
+interface ServerFill {
+  channel: string;
+  result: FillResult | null;
+  source: FillSource;
+  error?: unknown;
+}
 
 const get = useChat.getState;
 const set = useChat.setState;
@@ -1660,38 +1670,60 @@ class ChatController {
     }
   }
 
-  /** Asks the history server (Settings → History server) for each channel's lines since the newest saved one. */
+  /**
+   * Asks for each channel's lines since the newest saved one: your own history server (Settings → History server)
+   * when it has a read token and records the channel, else the public recent-messages service when allowed.
+   */
   private async fetchServerHistory(channels: string[]): Promise<ServerFill[]> {
     const settings = get().settings;
+    if (!settings.rememberChatHistory || !channels.length) return [];
     const server = activeHistoryServer(settings);
-    if (!server || !settings.rememberChatHistory || !channels.length) return [];
-    const token = await platform.loadHistoryToken().then(
-      (value) => value || new HistoryServerError("unauthorized", "No read token is saved on this computer."),
-      (err: unknown) => (err instanceof Error ? err : new Error(String(err))),
-    );
+    const usePublic = settings.publicRecentMessages;
+    const token: string | Error = server
+      ? await platform.loadHistoryToken().then(
+          (value) => value || new HistoryServerError("unauthorized", "No read token is saved on this computer."),
+          (err: unknown) => (err instanceof Error ? err : new Error(String(err))),
+        )
+      : "";
     // The built-in address without a token is the normal state for anyone but the logger's owner:
-    // don't ask the server, don't warn at every start (not even when the credential store can't be read).
-    if (token instanceof Error && !settings.historyServer) return [];
-    if (token instanceof Error) return channels.map((channel) => ({ channel, error: token }));
+    // don't ask it and don't warn at every start (not even when the credential store can't be read).
+    const ownProblem = token instanceof Error && settings.historyServer ? token : undefined;
+    const askOwn = !!server && typeof token === "string";
+    if (!askOwn && !usePublic) return ownProblem ? channels.map((channel) => ({ channel, result: null, source: "own", error: ownProblem })) : [];
     return Promise.all(
       channels.map(async (channel): Promise<ServerFill> => {
         const newest = newestTwitchTime(get().channels[channel]?.messages ?? []);
-        try {
-          const after = newest === undefined ? undefined : newest - OVERLAP_MS;
-          return { channel, result: await fetchServerLines({ server, token, channel, after }) };
-        } catch (err) {
-          return { channel, error: err };
+        const after = newest === undefined ? undefined : newest - OVERLAP_MS;
+        let error: unknown = ownProblem;
+        if (askOwn) {
+          try {
+            const result = await fetchServerLines({ server, token, channel, after });
+            // Null: your logger doesn't record this channel, so the public service may.
+            if (result) return { channel, result, source: "own" };
+          } catch (err) {
+            error = err;
+          }
         }
+        if (usePublic) {
+          try {
+            const result = await fetchServerLines({ server: PUBLIC_RECENT_MESSAGES, token: "", channel, after, maxPages: 1 });
+            return { channel, result, source: "public", error };
+          } catch (err) {
+            // A public service that's down isn't worth a toast at every start.
+            console.warn(`recent-messages: ${errorText(err)}`);
+          }
+        }
+        return { channel, result: null, source: "own", error };
       }),
     );
   }
 
-  /** One toast when any channel couldn't be filled in. */
+  /** One toast when your own history server couldn't fill in a channel. */
   private applyServerHistory(fills: ServerFill[]): void {
     let problem: unknown;
     for (const fill of fills) {
-      if ("error" in fill) problem ??= fill.error;
-      else if (fill.result) this.mergeServerLines(fill.channel, fill.result);
+      if (fill.error !== undefined) problem ??= fill.error;
+      if (fill.result) this.mergeServerLines(fill.channel, fill.result, fill.source);
     }
     if (problem === undefined) return;
     const tokenProblem = problem instanceof HistoryServerError && problem.problem === "unauthorized";
@@ -1700,14 +1732,14 @@ class ChatController {
     });
   }
 
-  private mergeServerLines(channel: string, result: FillResult): void {
+  private mergeServerLines(channel: string, result: FillResult, source: FillSource): void {
     const incoming = serverMessages(result.lines, this.session?.login).map((message) => this.withHighlight(message));
     if (!incoming.length) return;
     // A line still in the 80ms paint queue counts as already here.
     this.flush();
     let added = 0;
     this.patchChannel(channel, (view) => {
-      const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, result.truncated));
+      const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, result.truncated, source));
       added = merged.added.length;
       for (const message of merged.added) this.rememberId(channel, message);
       return added ? { ...view, messages: this.capMessages(merged.messages) } : view;

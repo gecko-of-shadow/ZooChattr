@@ -3,6 +3,7 @@ import { historyBoundary, isHistoryBoundary } from "@/lib/chat/history";
 import {
   MAX_PAGES,
   PAGE_LIMIT,
+  PUBLIC_RECENT_MESSAGES,
   activeHistoryServer,
   checkHistoryServer,
   fetchServerLines,
@@ -167,6 +168,27 @@ describe("fetchServerLines", () => {
     expect(await problem(fakeServer([], { failOnCall: 1 }).fetchImpl)).toBe("unreachable");
     expect(await problem((async () => new Response("<html>oops</html>", { status: 502 })) as typeof fetch)).toBe("bad-response");
     expect(await problem((async () => new Response("not json", { status: 200 })) as typeof fetch)).toBe("bad-response");
+  });
+});
+
+describe("fetchServerLines from public recent-messages", () => {
+  it("sends no token, hides deleted lines and reads one page only", async () => {
+    const calls: Call[] = [];
+    const full = Array.from({ length: PAGE_LIMIT }, (_, i) => line(`m${i}`, T0 + i, "hi"));
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: new URL(String(input)), auth: new Headers(init?.headers).get("Authorization") });
+      return new Response(JSON.stringify({ messages: full, error: null, error_code: null }), { status: 200 });
+    }) as typeof fetch;
+    const result = await fetchServerLines({ server: PUBLIC_RECENT_MESSAGES, token: "", channel: "geckotown", maxPages: 1, fetchImpl });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].auth).toBeNull();
+    expect(calls[0].url.searchParams.get("hide_moderated_messages")).toBe("true");
+    expect(result?.lines).toHaveLength(PAGE_LIMIT);
+    expect(result?.truncated).toBe(true);
+  });
+
+  it("says where a fill came from", () => {
+    expect(fillNote("geckotown", [row("a", T0)], false, "public").text).toBe("Filled in 1 message from recent-messages.");
   });
 });
 
