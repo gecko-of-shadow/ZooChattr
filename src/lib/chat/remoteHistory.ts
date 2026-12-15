@@ -17,6 +17,14 @@ export const OVERLAP_MS = 2 * 60_000;
 /** Up to 8,000 lines per channel per fill. A longer gap keeps its oldest part missing. */
 export const MAX_PAGES = 10;
 const REQUEST_TIMEOUT_MS = 5_000;
+
+/**
+ * The public recent-messages service (https://recent-messages.robotty.de/api), used when no history server of
+ * your own can be asked. Anyone may read it, so no token is sent. It keeps a channel's newest 800 lines for 24
+ * hours, and only while someone keeps asking for that channel: ZooChattr asking at every start keeps it listening.
+ */
+export const PUBLIC_RECENT_MESSAGES = "https://recent-messages.robotty.de";
+export const PUBLIC_RECENT_MESSAGES_INFO = "https://recent-messages.robotty.de/";
 /** Paging stops after this long, so a slow server never holds a channel's chat back for long. */
 const FILL_DEADLINE_MS = 8_000;
 
@@ -64,6 +72,7 @@ export class HistoryServerError extends Error {
 
 interface PageRequest {
   server: string;
+  /** "" for the public service: no Authorization header is sent. */
   token: string;
   channel: string;
   after?: number;
@@ -75,6 +84,8 @@ interface PageRequest {
 /** One read. Null when the server doesn't record this channel. */
 async function requestPage(request: PageRequest): Promise<string[] | null> {
   const query = new URLSearchParams({ limit: String(request.limit) });
+  // The public service also returns deleted lines (rm-deleted=1). Your own logger already drops them.
+  if (!request.token) query.set("hide_moderated_messages", "true");
   if (request.after !== undefined) query.set("after", String(Math.floor(request.after)));
   if (request.before !== undefined) query.set("before", String(Math.floor(request.before)));
   const url = `${request.server}/api/v2/recent-messages/${encodeURIComponent(request.channel)}?${query}`;
@@ -83,7 +94,7 @@ async function requestPage(request: PageRequest): Promise<string[] | null> {
   let res: Response;
   try {
     res = await fetchImpl(url, {
-      headers: { Authorization: `Bearer ${request.token}` },
+      headers: request.token ? { Authorization: `Bearer ${request.token}` } : {},
       cache: "no-store",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -133,10 +144,13 @@ function sentAt(line: string | undefined): number | undefined {
 
 export interface FillRequest {
   server: string;
+  /** "" for the public service. */
   token: string;
   channel: string;
   /** Lines at or before this time (ms) are already saved. */
   after?: number;
+  /** Pages to read at most (default {@link MAX_PAGES}). The public service holds one page, so it asks once. */
+  maxPages?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -156,6 +170,7 @@ export async function fetchServerLines(request: FillRequest): Promise<FillResult
   const fetchImpl = request.fetchImpl ?? fetch;
   const now = request.now ?? Date.now;
   const deadline = now() + FILL_DEADLINE_MS;
+  const maxPages = request.maxPages ?? MAX_PAGES;
   const pages: string[][] = [];
   let before: number | undefined;
   let truncated = false;
@@ -176,7 +191,7 @@ export async function fetchServerLines(request: FillRequest): Promise<FillResult
     if (lines.length < PAGE_LIMIT) break;
     const oldest = sentAt(lines[0]);
     // A whole page in one millisecond can't be paged past.
-    if (oldest === undefined || (before !== undefined && oldest + 1 >= before) || pages.length >= MAX_PAGES || now() >= deadline) {
+    if (oldest === undefined || (before !== undefined && oldest + 1 >= before) || pages.length >= maxPages || now() >= deadline) {
       truncated = true;
       break;
     }
@@ -211,12 +226,16 @@ export function newestTwitchTime(messages: readonly ChatMessage[]): number | und
   return newest;
 }
 
+/** Where a fill came from: your own logger, or the public recent-messages service. */
+export type FillSource = "own" | "public";
+
 /** The line above what the server filled in. */
-export function fillNote(channel: string, added: readonly ChatMessage[], truncated: boolean): ChatMessage {
+export function fillNote(channel: string, added: readonly ChatMessage[], truncated: boolean, source: FillSource = "own"): ChatMessage {
   const count = added.length;
+  const from = source === "public" ? "recent-messages" : "your history server";
   const text = truncated
-    ? `Filled in the newest ${count} messages from your history server. Older ones from that gap are still missing.`
-    : `Filled in ${count} ${count === 1 ? "message" : "messages"} from your history server.`;
+    ? `Filled in the newest ${count} messages from ${from}. Older ones from that gap are still missing.`
+    : `Filled in ${count} ${count === 1 ? "message" : "messages"} from ${from}.`;
   return { ...systemMessage(channel, text), ts: added[0]?.ts ?? Date.now() };
 }
 

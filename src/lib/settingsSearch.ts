@@ -270,7 +270,7 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
   },
   {
     title: "Account & history",
-    count: 4,
+    count: 5,
     rows: [
       {
         id: "login",
@@ -291,6 +291,11 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
         id: "history-server",
         label: "History server",
         hint: "Your own chat logger. At startup ZooChattr fills in what was said while it was closed. Address and read token.",
+      },
+      {
+        id: "public-history",
+        label: "Fill in from recent-messages",
+        hint: "Public missed-chat service (recent-messages.robotty.de) for channels your own history server doesn't cover. Keeps 24 hours, newest 800 lines.",
       },
       { id: "clear-history", label: "Clear saved chat history", hint: "Deletes the chat saved on this PC." },
     ],

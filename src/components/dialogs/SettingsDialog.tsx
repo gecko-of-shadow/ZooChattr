@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { chat } from "@/lib/chat/controller";
-import { checkHistoryServer, parseHistoryServer, type ServerCheck } from "@/lib/chat/remoteHistory";
+import { PUBLIC_RECENT_MESSAGES_INFO, checkHistoryServer, parseHistoryServer, type ServerCheck } from "@/lib/chat/remoteHistory";
 import { playMentionChime } from "@/lib/notify";
 import { config } from "@/lib/config";
 import { problemLog, type EmoteProblem } from "@/lib/emotes/problems";
@@ -631,6 +631,30 @@ function HistoryServerField() {
         </p>
       ) : null}
     </form>
+  );
+}
+
+/** Opt-out for the public recent-messages service, as its API terms ask: what it is, a link, and a switch. */
+function PublicHistoryRow() {
+  const value = useChat((s) => s.settings.publicRecentMessages);
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <Label htmlFor="pref-public-history" className="flex flex-col items-start gap-0.5">
+        <span className="text-sm">Fill in from recent-messages</span>
+        <span className="text-xs font-normal text-muted-foreground">
+          For channels your own history server doesn&apos;t cover, ask the free public service{" "}
+          <button
+            type="button"
+            className="underline underline-offset-2 hover:text-foreground"
+            onClick={() => void openExternal(PUBLIC_RECENT_MESSAGES_INFO)}
+          >
+            recent-messages.robotty.de
+          </button>{" "}
+          for what was said while ZooChattr was closed. It keeps 24 hours (newest 800 lines) and learns which channels you open.
+        </span>
+      </Label>
+      <Switch id="pref-public-history" checked={value} onCheckedChange={(checked) => chat.updateSettings({ publicRecentMessages: checked })} />
+    </div>
   );
 }
 
@@ -1538,6 +1562,9 @@ export function SettingsBody({
                 </Searchable>
                 <Searchable section="Account & history" id="history-server">
                   <HistoryServerField />
+                </Searchable>
+                <Searchable section="Account & history" id="public-history">
+                  <PublicHistoryRow />
                 </Searchable>
                 <ClearHistoryRow />
               </Group>

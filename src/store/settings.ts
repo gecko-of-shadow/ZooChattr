@@ -89,6 +89,11 @@ export interface Settings {
    * release (config.builtInHistoryServer) is used.
    */
   historyServerOff: boolean;
+  /**
+   * When your own history server can't be asked (no read token, or it doesn't record a channel), fill in missed
+   * chat from the public recent-messages service (recent-messages.robotty.de). It learns which channels you open.
+   */
+  publicRecentMessages: boolean;
   /** Ask GitHub for a newer portable build when ZooChattr starts (and every few hours). */
   autoCheckUpdates: boolean;
   /**
@@ -251,6 +256,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rememberChatHistory: true,
   historyServer: "",
   historyServerOff: false,
+  publicRecentMessages: true,
   autoCheckUpdates: true,
   confirmChannelSwitch: true,
   clientId: "",
@@ -392,6 +398,7 @@ export function sanitizeSettings(raw: unknown): Settings {
       typeof input.historyServerOff === "boolean"
         ? input.historyServerOff
         : "historyServer" in input && !(typeof input.historyServer === "string" && parseHistoryServer(input.historyServer)),
+    publicRecentMessages: bool(input.publicRecentMessages, DEFAULT_SETTINGS.publicRecentMessages),
     autoCheckUpdates: bool(input.autoCheckUpdates, DEFAULT_SETTINGS.autoCheckUpdates),
     confirmChannelSwitch: bool(input.confirmChannelSwitch, DEFAULT_SETTINGS.confirmChannelSwitch),
     clientId: typeof input.clientId === "string" ? input.clientId.trim() : "",
