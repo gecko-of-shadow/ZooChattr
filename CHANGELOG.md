@@ -8,6 +8,14 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 
 - Chat said while ZooChattr was closed is filled in again without a history server read token. When your own history server can't be asked (no read token saved, or it doesn't record that channel), ZooChattr now asks the public recent-messages service (recent-messages.robotty.de, 24 hours, newest 800 lines per channel). Before, the built-in history server address without a token silently skipped the fill. Switch it off in Settings → Account & history → Fill in from recent-messages.
 
+## [0.7.12] - 2026-12-15
+
+### Fixed
+
+- Chat said while ZooChattr was closed now fills in at startup even with no history server read token saved, from the public recent-messages service. It can be switched off in Settings > Account & history.
+- Sent messages can no longer carry line breaks into the IRC connection; line breaks become spaces.
+- Any history server on workers.dev is allowed, not only one specific address.
+
 ## [0.7.11] - 2026-12-09
 
 ### Changed
