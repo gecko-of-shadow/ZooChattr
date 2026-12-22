@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import { chat, HISTORY_FLUSH_MS, ALL_CHANNELS, EMOTE_RETRY_GAP_MS } from "@/lib/chat/controller";
+import { chat, HISTORY_FLUSH_MS, HISTORY_TRIM_MS, ALL_CHANNELS, EMOTE_RETRY_GAP_MS } from "@/lib/chat/controller";
+import { HISTORY_HARD_CAP } from "@/lib/chat/history";
 import { config } from "@/lib/config";
 import { emoteRegistry } from "@/lib/emotes/registry";
 import * as platform from "@/lib/platform";
@@ -110,11 +111,15 @@ function seed(options: {
 function resetHistoryBookkeeping(): void {
   const internal = chat as unknown as {
     historyUnsaved: Set<string>;
-    historyOnDisk: Map<string, Map<string, string>>;
+    historyOnDisk: Map<string, WeakSet<ChatMessage>>;
+    historyWriting: Map<string, Promise<void>>;
     historyFlushTimer: ReturnType<typeof setInterval> | null;
+    historyTrimmedAt: number;
   };
   internal.historyUnsaved.clear();
   internal.historyOnDisk.clear();
+  internal.historyWriting.clear();
+  internal.historyTrimmedAt = 0;
   if (internal.historyFlushTimer) clearInterval(internal.historyFlushTimer);
   internal.historyFlushTimer = null;
 }
@@ -164,6 +169,13 @@ function parseLog(raw: string | undefined): ChatMessage[] {
     .split("\n")
     .filter((line) => line.length > 0)
     .map((line) => JSON.parse(line) as ChatMessage);
+}
+
+/** Entries in every map, set and list the controller itself holds on to, however deep. */
+function entriesHeld(value: unknown): number {
+  if (value instanceof Map) return [...value.values()].reduce<number>((sum, item) => sum + 1 + entriesHeld(item), 0);
+  if (value instanceof Set || Array.isArray(value)) return [...value].reduce<number>((sum, item) => sum + 1 + entriesHeld(item), 0);
+  return 0;
 }
 
 function putMessage(channel: string, message: ChatMessage): void {
@@ -618,6 +630,93 @@ describe("chat controller view and history", () => {
     expect(second.startsWith(first)).toBe(true);
     expect(parseLog(second).map((message) => message.id)).toContain("m-later");
     expect(parseLog(second).filter((message) => message.id === "m-0")).toHaveLength(1);
+  });
+
+  it("holds no more after many lines than the chat list and the last ids", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    let written = 0;
+    vi.spyOn(platform, "appendChatHistory").mockImplementation(async (_channel, messages) => (written += messages.length));
+    const enqueue = (chat as unknown as { enqueue: (message: ChatMessage) => void }).enqueue.bind(chat);
+    const total = HISTORY_HARD_CAP + 15_000;
+    const held = () => Object.values(chat).reduce<number>((sum, field) => sum + entriesHeld(field), 0);
+    const before = held();
+    for (let sent = 0; sent < total; ) {
+      for (let i = 0; i < 5_000; i++, sent++) enqueue(line("geckotown", "hi", `m-${sent}`));
+      await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+    }
+    expect(written).toBe(total);
+    expect(useChat.getState().channels.geckotown.messages).toHaveLength(HISTORY_HARD_CAP);
+    expect(held() - before).toBeLessThan(3_000);
+  });
+
+  it("drops old lines from the saved logs soon after the start, then every few hours", async () => {
+    const trim = vi.spyOn(platform, "trimChatHistory").mockResolvedValue();
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    (chat as unknown as { armHistoryFlush: () => void }).armHistoryFlush();
+    await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+    expect(trim).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(HISTORY_TRIM_MS - HISTORY_FLUSH_MS);
+    expect(trim).toHaveBeenCalledTimes(1);
+    // One that fails (a virus scanner has the file open) doesn't stop the next.
+    trim.mockRejectedValueOnce(new Error("in use"));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+    expect(trim).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(HISTORY_TRIM_MS);
+    expect(trim).toHaveBeenCalledTimes(3);
+    // History off (here by a restored backup): saved logs are left alone.
+    chat.updateSettings({ rememberChatHistory: false }, { keepSavedHistory: true });
+    await vi.advanceTimersByTimeAsync(2 * HISTORY_TRIM_MS);
+    expect(trim).toHaveBeenCalledTimes(3);
+  });
+
+  describe("a write that takes a while", () => {
+    let finishWrite: () => void;
+    let log: string[];
+
+    beforeEach(async () => {
+      log = [];
+      vi.spyOn(platform, "appendChatHistory").mockImplementation(async (_channel, messages) => {
+        log.push("write starts");
+        await new Promise<void>((resolve) => (finishWrite = resolve));
+        log.push("written");
+        return messages.length;
+      });
+      vi.spyOn(platform, "clearChatHistory").mockImplementation(async () => void log.push("wiped"));
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+      const enqueue = (chat as unknown as { enqueue: (message: ChatMessage) => void }).enqueue.bind(chat);
+      enqueue(line("geckotown", "slow"));
+      await vi.advanceTimersByTimeAsync(100 + HISTORY_FLUSH_MS);
+      expect(log).toEqual(["write starts"]);
+    });
+
+    it("is waited for when quitting", async () => {
+      // Nothing new to save, but the timer's write isn't done.
+      const quitting = chat.flushSavedHistory().then(() => log.push("quit"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(log).toEqual(["write starts"]);
+      finishWrite();
+      await quitting;
+      expect(log).toEqual(["write starts", "written", "quit"]);
+    });
+
+    it("can't bring lines back after Clear history or turning history off", async () => {
+      const clearing = chat.clearSavedHistory();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(log).toEqual(["write starts"]);
+      expect(useChat.getState().channels.geckotown.messages).toEqual([]);
+      finishWrite();
+      await clearing;
+      expect(log).toEqual(["write starts", "written", "wiped"]);
+    });
+  });
+
+  it("says so when Clear history fails", async () => {
+    const error = vi.spyOn(toast, "error");
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    vi.spyOn(platform, "clearChatHistory").mockRejectedValue("The file is in use.");
+    await chat.clearSavedHistory();
+    expect(error).toHaveBeenCalledWith("Couldn't clear saved chat history", { description: "The file is in use." });
   });
 
   it("does not write history when remember is off", async () => {

@@ -27,8 +27,11 @@ const SETTINGS_LABEL: &str = "settings";
 
 struct AppState {
     data: storage::DataDir,
-    /// Commands run on a thread pool; two saves must not share the temp file at once.
+    /// Two saves of settings.json or window.json must not share the temp file at once. Taken on the window's own
+    /// thread, so nothing slow may hold it.
     save_lock: Mutex<()>,
+    /// One reader or writer of the chat logs at a time. Only taken off the window's thread: a big log takes seconds.
+    history_lock: Mutex<()>,
     /// Closing the window hides it in the tray (chats stay connected) instead of quitting.
     close_to_tray: AtomicBool,
     /// Last non-maximized outer bounds (so maximize doesn't overwrite them).
@@ -54,6 +57,12 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+/// Runs blocking work (network, big files) on another thread. A command that isn't `async` runs on the window's own
+/// thread, and the window and tray freeze until it returns.
+pub(crate) async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|err| err.to_string())
 }
 
 #[derive(Serialize)]
@@ -93,35 +102,46 @@ fn settings_save(state: State<'_, AppState>, settings: serde_json::Value) -> Res
     storage::save_settings(&state.data, &settings)
 }
 
-#[tauri::command]
-fn chat_history_load(state: State<'_, AppState>, channel: String) -> Result<Option<serde_json::Value>, String> {
-    storage::load_chat_history(&state.data, &channel)
+async fn with_history<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&storage::DataDir) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    off_thread(move || {
+        let state = app.state::<AppState>();
+        let _guard = state.history_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        work(&state.data)
+    })
+    .await?
 }
 
 #[tauri::command]
-fn chat_history_save(
-    state: State<'_, AppState>,
-    channel: String,
-    messages: serde_json::Value,
-) -> Result<(), String> {
-    let _guard = state.save_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    storage::save_chat_history(&state.data, &channel, &messages)
+async fn chat_history_load(app: AppHandle, channel: String) -> Result<Option<serde_json::Value>, String> {
+    with_history(app, move |data| storage::load_chat_history(data, &channel)).await
 }
 
 #[tauri::command]
-fn chat_history_append(
-    state: State<'_, AppState>,
-    channel: String,
-    messages: serde_json::Value,
-) -> Result<u64, String> {
-    let _guard = state.save_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    storage::append_chat_history(&state.data, &channel, &messages)
+async fn chat_history_save(app: AppHandle, channel: String, messages: serde_json::Value) -> Result<(), String> {
+    with_history(app, move |data| storage::save_chat_history(data, &channel, &messages)).await
 }
 
 #[tauri::command]
-fn chat_history_clear(state: State<'_, AppState>, channel: Option<String>) -> Result<(), String> {
-    let _guard = state.save_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    storage::clear_chat_history(&state.data, channel.as_deref())
+async fn chat_history_append(app: AppHandle, channel: String, messages: serde_json::Value) -> Result<u64, String> {
+    with_history(app, move |data| storage::append_chat_history(data, &channel, &messages)).await
+}
+
+#[tauri::command]
+async fn chat_history_clear(app: AppHandle, channel: Option<String>) -> Result<(), String> {
+    with_history(app, move |data| storage::clear_chat_history(data, channel.as_deref())).await
+}
+
+/// Drops saved lines older than 48 hours from every log, while the app runs.
+#[tauri::command]
+async fn chat_history_trim(app: AppHandle) -> Result<(), String> {
+    off_thread(move || {
+        let state = app.state::<AppState>();
+        storage::trim_chat_history(&state.data, &state.history_lock)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -513,6 +533,7 @@ pub fn run() {
             app.manage(AppState {
                 data,
                 save_lock: Mutex::new(()),
+                history_lock: Mutex::new(()),
                 close_to_tray: AtomicBool::new(true),
                 normal_geom: Mutex::new(saved_geom.clone().map(|mut g| {
                     g.maximized = false;
@@ -622,6 +643,7 @@ pub fn run() {
             chat_history_save,
             chat_history_append,
             chat_history_clear,
+            chat_history_trim,
             session_load,
             session_save,
             session_clear,

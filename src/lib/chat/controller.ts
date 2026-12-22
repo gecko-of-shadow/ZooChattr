@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import { config } from "@/lib/config";
 import { rememberUsers, type ActiveUser } from "@/lib/chat/activeUsers";
-import { historyBoundary, sanitizeHistory, trimLiveBuffer } from "@/lib/chat/history";
+import { historyBoundary, isHistoryBoundary, sanitizeHistory, trimLiveBuffer } from "@/lib/chat/history";
 import {
   HistoryServerError,
   OVERLAP_MS,
@@ -79,6 +79,8 @@ const EMOTE_RETRY_MAX_GAP_MS = 30 * 60_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
 /** How often a busy channel appends the lines still only in memory. */
 export const HISTORY_FLUSH_MS = 30_000;
+/** How often lines older than 48 hours are dropped from the saved logs while the app stays open. */
+export const HISTORY_TRIM_MS = 6 * 60 * 60_000;
 const UPDATE_CHECK_GAP_MS = 6 * 60 * 60_000;
 /** Twitch message ids remembered per channel to drop a live line that already came in. */
 const SEEN_IDS_PER_CHANNEL = 2000;
@@ -120,14 +122,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function messageStamp(message: ChatMessage): string {
-  let hash = 2166136261;
-  const text = message.text;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `${message.deleted ? 1 : 0}:${message.ts}:${text.length}:${hash >>> 0}`;
+/** Whether two copies of a line would be saved the same. Only these fields change after a line arrives. */
+function savedTheSame(a: ChatMessage, b: ChatMessage): boolean {
+  return !!a.deleted === !!b.deleted && a.ts === b.ts && a.text === b.text;
 }
 
 function emotePrefsFrom(settings: Settings): EmotePrefs {
@@ -178,9 +175,14 @@ class ChatController {
   private lastMentionSoundAt = 0;
   /** Channels whose in-memory lines are ahead of the log file. */
   private historyUnsaved = new Set<string>();
-  /** Id → stamp of lines already appended. */
-  private historyOnDisk = new Map<string, Map<string, string>>();
+  /**
+   * Lines already in each channel's log file. Held weakly, so a line that scrolls out of memory is forgotten here
+   * too. A line that changes (a deletion) becomes a new object, so the new version is saved again.
+   */
+  private historyOnDisk = new Map<string, WeakSet<ChatMessage>>();
   private historyFlushTimer: ReturnType<typeof setInterval> | null = null;
+  /** 0: not yet since the start, so the first flush also trims. */
+  private historyTrimmedAt = 0;
   private historyWriting = new Map<string, Promise<void>>();
   private exitFlushListening = false;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -1470,7 +1472,7 @@ class ChatController {
   async clearSavedHistory(): Promise<void> {
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
-    await platform.clearChatHistory();
+    // Emptied before the wipe, so a save that starts meanwhile can't write these lines again.
     set((state) => {
       const channels = { ...state.channels };
       for (const [name, view] of Object.entries(channels)) {
@@ -1478,6 +1480,7 @@ class ChatController {
       }
       return { channels };
     });
+    if (!(await this.wipeSavedHistory())) return;
     toast("Chat history cleared", { description: "Saved logs for every channel are gone." });
   }
 
@@ -1625,6 +1628,7 @@ class ChatController {
           const history = sanitizeHistory(raw);
           if (!history.length) return;
           let unsavedLive = false;
+          const onDisk = new WeakSet(history);
           this.patchChannel(channel, (view) => {
             // Lines already on screen (they arrived while the file was loading)
             // win over the copy from disk so a delete in that window is kept.
@@ -1639,7 +1643,8 @@ class ChatController {
               const live = liveById.get(message.id);
               if (live && !live.pending) {
                 merged.push(live);
-                if (messageStamp(live) !== messageStamp(message)) unsavedLive = true;
+                if (savedTheSame(live, message)) onDisk.add(live);
+                else unsavedLive = true;
               } else {
                 merged.push(message);
               }
@@ -1653,7 +1658,7 @@ class ChatController {
             }
             return { ...view, messages: this.capMessages([...merged, historyBoundary(channel), ...liveOnly]) };
           });
-          this.markOnDisk(channel, history);
+          this.historyOnDisk.set(channel, onDisk);
           if (unsavedLive) this.scheduleHistorySave(channel);
           const seeded = get().channels[channel]?.messages;
           if (seeded) this.noteUsers(channel, seeded);
@@ -1774,6 +1779,8 @@ class ChatController {
     if (this.historyFlushTimer || !get().settings.rememberChatHistory) return;
     this.historyFlushTimer = setInterval(() => {
       void this.flushSavedHistory();
+      // By the clock, not a second timer: a timer doesn't count the hours a PC sleeps.
+      if (Date.now() - this.historyTrimmedAt >= HISTORY_TRIM_MS) void this.trimSavedHistory();
     }, HISTORY_FLUSH_MS);
   }
 
@@ -1783,32 +1790,19 @@ class ChatController {
     this.historyFlushTimer = null;
   }
 
-  private markOnDisk(channel: string, messages: ChatMessage[]): void {
-    const saved = new Map<string, string>();
-    for (const message of messages) {
-      if (message.pending || message.id.startsWith("hist-boundary:")) continue;
-      saved.set(message.id, messageStamp(message));
+  private async trimSavedHistory(): Promise<void> {
+    this.historyTrimmedAt = Date.now();
+    try {
+      await platform.trimChatHistory();
+    } catch (err) {
+      // Nothing is lost; the next trim tries again.
+      console.warn(`chat history trim: ${errorText(err)}`);
     }
-    this.historyOnDisk.set(channel, saved);
   }
 
   private dropHistoryChannel(channel: string): void {
     this.historyUnsaved.delete(channel);
     this.historyOnDisk.delete(channel);
-  }
-
-  private linesToAppend(channel: string): ChatMessage[] {
-    const view = get().channels[channel];
-    if (!view) return [];
-    const known = this.historyOnDisk.get(channel) ?? new Map<string, string>();
-    const batch: ChatMessage[] = [];
-    for (const message of view.messages) {
-      if (message.pending || message.id.startsWith("hist-boundary:")) continue;
-      const stamp = messageStamp(message);
-      if (known.get(message.id) === stamp) continue;
-      batch.push(message);
-    }
-    return batch;
   }
 
   private async appendUnsaved(channel: string): Promise<void> {
@@ -1823,14 +1817,16 @@ class ChatController {
   }
 
   private async appendUnsavedNow(channel: string): Promise<void> {
-    if (!get().settings.rememberChatHistory) return;
-    const batch = this.linesToAppend(channel);
+    const view = get().channels[channel];
+    if (!view || !get().settings.rememberChatHistory) return;
+    let saved = this.historyOnDisk.get(channel);
+    if (!saved) this.historyOnDisk.set(channel, (saved = new WeakSet()));
+    const known = saved;
+    const batch = view.messages.filter((message) => !message.pending && !isHistoryBoundary(message) && !known.has(message));
     if (!batch.length) return;
     try {
       await platform.appendChatHistory(channel, batch);
-      const known = this.historyOnDisk.get(channel) ?? new Map<string, string>();
-      for (const message of batch) known.set(message.id, messageStamp(message));
-      this.historyOnDisk.set(channel, known);
+      for (const message of batch) known.add(message);
     } catch {
       this.historyUnsaved.add(channel);
     }
@@ -1844,6 +1840,12 @@ class ChatController {
     const channels = [...this.historyUnsaved];
     this.historyUnsaved.clear();
     await Promise.all(channels.map((channel) => this.appendUnsaved(channel)));
+    // Also a write the timer started a moment ago: quitting now would cut it off.
+    await this.historyWritesDone();
+  }
+
+  private async historyWritesDone(): Promise<void> {
+    await Promise.allSettled([...this.historyWriting.values()]);
   }
 
   private async listenForExitFlush(): Promise<void> {
@@ -1864,10 +1866,18 @@ class ChatController {
     this.stopHistoryFlush();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
+    await this.wipeSavedHistory();
+  }
+
+  /** Deletes every saved log. Lines on their way to disk go first, or they would come back after the wipe. */
+  private async wipeSavedHistory(): Promise<boolean> {
+    await this.historyWritesDone();
     try {
       await platform.clearChatHistory();
+      return true;
     } catch (err) {
       toast.error("Couldn't clear saved chat history", { description: errorText(err) });
+      return false;
     }
   }
 

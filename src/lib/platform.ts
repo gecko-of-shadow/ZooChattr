@@ -227,6 +227,11 @@ export async function appendChatHistory(channel: string, messages: unknown[]): P
   return next.length;
 }
 
+/** Drop lines older than 48 hours from every saved log, also those of channels you left. The browser's dev storage isn't trimmed. */
+export async function trimChatHistory(): Promise<void> {
+  if (isTauri) await invoke("chat_history_trim");
+}
+
 /** Wipe one channel's history, or every channel when `channel` is omitted. */
 export async function clearChatHistory(channel?: string): Promise<void> {
   if (isTauri) {
