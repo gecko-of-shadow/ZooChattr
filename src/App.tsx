@@ -135,7 +135,7 @@ export default function App() {
         await listen<{ downloadUrl?: string }>("install-update-requested", (event) => {
           const downloadUrl = event.payload?.downloadUrl;
           if (!downloadUrl) return;
-          installUpdate(downloadUrl);
+          void installUpdate(downloadUrl);
         }),
       );
       // Tray "Settings…" — Rust shows the main window, we open the Settings panel in it.

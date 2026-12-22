@@ -6,7 +6,7 @@ export const HISTORY_TTL_MS = 48 * 60 * 60_000;
 
 /**
  * Newest rows kept in memory per channel. Disk keeps every line younger than
- * 48 hours and is trimmed only when the app starts.
+ * 48 hours; older ones are dropped at startup and every few hours after that.
  */
 export const HISTORY_HARD_CAP = 25_000;
 
@@ -116,7 +116,7 @@ export function sanitizeHistory(raw: unknown, now = Date.now()): ChatMessage[] {
   }
   // Lines the history server fills in can be appended after newer live ones. Sort is stable, so ties keep file order.
   if (out.some((message, index) => index > 0 && message.ts < out[index - 1].ts)) out.sort((a, b) => a.ts - b.ts);
-  // Files can grow past the cap between startups. Keep the newest rows.
+  // A busy channel's file holds more than the cap. Keep the newest rows.
   return trimByAgeAndCap(out, now);
 }
 

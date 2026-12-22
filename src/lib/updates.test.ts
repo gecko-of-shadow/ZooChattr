@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { SAFETY_CHECK_FAILED, VERIFY_UPDATES_OFF, fetchLatestRelease, isNewerVersion, isTrustedReleaseUrl, setVerifyMode, shouldContactGitHub, updateErrorText } from "./updates";
+import { toast } from "sonner";
+import { describe, expect, it, vi } from "vitest";
+import { SAFETY_CHECK_FAILED, VERIFY_UPDATES_OFF, fetchLatestRelease, installUpdate, isNewerVersion, isTrustedReleaseUrl, setVerifyMode, shouldContactGitHub, updateErrorText } from "./updates";
 
 describe("isTrustedReleaseUrl (same cases as update.rs)", () => {
   it("accepts only this repo's portable zip", () => {
@@ -24,6 +25,23 @@ describe("isTrustedReleaseUrl (same cases as update.rs)", () => {
     expect(updateErrorText(SAFETY_CHECK_FAILED)).toBe(SAFETY_CHECK_FAILED);
     expect(updateErrorText(new Error("Couldn't reach GitHub"))).toBe("Couldn't reach GitHub");
     expect(updateErrorText(undefined)).toBe("Couldn't install the update.");
+  });
+});
+
+describe("installUpdate", () => {
+  it("says it is downloading, runs once, and turns that message into the reason when it fails", async () => {
+    const loading = vi.spyOn(toast, "loading").mockReturnValue("the-toast");
+    const error = vi.spyOn(toast, "error").mockReturnValue("the-toast");
+    // Outside the desktop app installing always fails.
+    const url = "https://example.test/a.zip";
+    await Promise.all([installUpdate(url), installUpdate(url)]);
+    expect(loading).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][1]).toMatchObject({ id: "the-toast", description: "Updates only install from the desktop app." });
+
+    await installUpdate(url);
+    expect(loading).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
   });
 });
 

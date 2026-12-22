@@ -135,7 +135,7 @@ export async function pollDeviceFlow(clientId: string, deviceCode: string): Prom
   throw new AuthError(`Twitch login failed: ${message}`);
 }
 
-/** Public clients refresh without a client secret. Returns null when Twitch refuses. */
+/** Public clients refresh without a client secret, and each refresh token works once. Returns null when Twitch refuses. */
 export async function refreshSession(session: Session): Promise<Session | null> {
   if (!session.refreshToken) return null;
   const res = await fetch(`${config.authBase}/oauth2/token`, {
@@ -149,7 +149,27 @@ export async function refreshSession(session: Session): Promise<Session | null> 
   });
   if (res.status === 400 || res.status === 401) return null;
   if (!res.ok) throw new Error(`Couldn't refresh login: ${await readError(res)}`);
-  return sessionFromTokens(session.clientId, (await res.json()) as TokenResponse);
+  const tokens = (await res.json()) as TokenResponse;
+  // The old refresh token is spent now, so nothing may come between this answer and saving it. The next hourly check
+  // notices a changed name.
+  return {
+    ...session,
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token ?? session.refreshToken,
+    expiresAt: Date.now() + (tokens.expires_in || 3600) * 1000,
+    scopes: tokens.scope ?? session.scopes,
+  };
+}
+
+/** The login with what Twitch says about its token now. */
+export function withAnswer(session: Session, info: ValidateResponse): Session {
+  return {
+    ...session,
+    login: info.login,
+    userId: info.user_id,
+    scopes: info.scopes ?? session.scopes,
+    expiresAt: Date.now() + (info.expires_in || 4 * 3600) * 1000,
+  };
 }
 
 export async function revokeToken(clientId: string, accessToken: string): Promise<void> {

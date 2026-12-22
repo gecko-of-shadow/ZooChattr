@@ -10,6 +10,7 @@
 //! - `pitch` is never sent (Chirp 3 HD does not support it). `speakingRate` is clamped to 0.25..2.0.
 //! - Reads of Google's reply stop at 4 MB.
 
+use crate::off_thread;
 use serde::Serialize;
 use std::io::Read;
 use std::sync::Mutex;
@@ -205,10 +206,6 @@ pub fn synthesize(endpoint: &str, key: &str, text: &str, voice: &str, rate: f64)
         Some(body) => classify(status, &body, retry_after.as_deref(), key),
         None => Outcome::Error { status: Some(status), detail: "Response too large".into(), reason: None },
     }
-}
-
-async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work).await.map_err(|err| err.to_string())
 }
 
 /// Whether a key is saved. Never returns the key.

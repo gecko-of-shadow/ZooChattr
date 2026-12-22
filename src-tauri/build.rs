@@ -11,6 +11,7 @@ fn main() {
                 "chat_history_save",
                 "chat_history_append",
                 "chat_history_clear",
+                "chat_history_trim",
                 "session_load",
                 "session_save",
                 "session_clear",

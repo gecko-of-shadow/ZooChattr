@@ -10,6 +10,7 @@ use std::{
     io::{self, Cursor, Read},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -26,6 +27,10 @@ const HELPER_EXIT_TRIES: u32 = 120;
 /// One try a second. A virus scanner usually lets go of a fresh exe within a few seconds.
 #[cfg(windows)]
 const HELPER_PLACE_TRIES: u32 = 10;
+/// GitHub gets this long to answer the update check, slow lines included.
+const CHECK_LIMIT: Duration = Duration::from_secs(20);
+/// The zip may take long on a slow line, but it may not stand still for longer than this.
+const DOWNLOAD_STALL_LIMIT: Duration = Duration::from_secs(30);
 
 /// The release file name if `url` is `https://github.com/gecko-of-shadow/ZooChattr/releases/download/<tag>/ZooChattr-portable-<version>.zip`.
 /// Anything else (another host or repo, a query, `..`, odd characters) is refused.
@@ -118,7 +123,7 @@ fn download_checked_zip(download_url: &str) -> Result<Vec<u8>, String> {
     if !is_newer_version(version, env!("CARGO_PKG_VERSION")) {
         return Err(SAFETY_CHECK_FAILED.to_string());
     }
-    let zip_bytes = http_get(download_url)?;
+    let zip_bytes = http_get(download_request(download_url, DOWNLOAD_STALL_LIMIT))?;
     let text = fetch_fingerprint(&format!("{download_url}.sha256"))?;
     let expected = parse_fingerprint(&text, zip_name).ok_or_else(|| SAFETY_CHECK_FAILED.to_string())?;
     if sha256_hex(&zip_bytes) != expected {
@@ -137,8 +142,19 @@ pub struct UpdateInfo {
     pub published_at: String,
 }
 
-fn http_get(url: &str) -> Result<Vec<u8>, String> {
-    let response = ureq::get(url)
+/// Gives up after `limit`. Connecting has a limit of its own in ureq, 30 seconds unless it's set.
+fn check_request(url: &str, limit: Duration) -> ureq::Request {
+    ureq::AgentBuilder::new().timeout_connect(limit).timeout(limit).build().get(url)
+}
+
+/// Gives up once nothing has arrived for `stall`, however long the whole download takes.
+fn download_request(url: &str, stall: Duration) -> ureq::Request {
+    ureq::AgentBuilder::new().timeout_connect(stall).timeout_read(stall).timeout_write(stall).build().get(url)
+}
+
+/// `request` must carry its own time limit: ureq has none for a server that connects and then goes silent.
+fn http_get(request: ureq::Request) -> Result<Vec<u8>, String> {
+    let response = request
         .set("User-Agent", USER_AGENT)
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -151,11 +167,13 @@ fn http_get(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Blocking: call it off the window's thread.
 pub fn check_for_update() -> Result<Option<UpdateInfo>, String> {
     if !crate::verify::updates_allowed() {
         return Ok(None);
     }
-    let bytes = http_get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))?;
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let bytes = http_get(check_request(&url, CHECK_LIMIT))?;
     let body: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|err| format!("GitHub's reply wasn't JSON: {err}"))?;
     let tag = body
@@ -230,11 +248,26 @@ fn find_exe_in_zip(archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>) -> Result<usi
 }
 
 /// Downloads the portable zip and schedules a swap of the running exe, keeping ZooChattr-data.
-/// Returns after spawning the helper; the process should then exit.
+/// Returns after spawning the helper; the process should then exit. Blocking: call it off the window's thread.
 pub fn apply_update(download_url: &str) -> Result<(), String> {
     if !crate::verify::updates_allowed() {
         return Err("Updates are off in verify mode. Nothing was downloaded.".into());
     }
+    // The window keeps working during the download, so Install can be clicked again.
+    if INSTALLING.swap(true, Ordering::Relaxed) {
+        return Err("An update is already being installed.".into());
+    }
+    let done = install(download_url);
+    // After a success it stays set: the helper is waiting for this process to exit.
+    if done.is_err() {
+        INSTALLING.store(false, Ordering::Relaxed);
+    }
+    done
+}
+
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+fn install(download_url: &str) -> Result<(), String> {
     let dir = exe_dir()?;
     let exe_name = if cfg!(windows) { "ZooChattr.exe" } else { "ZooChattr" };
     let current = dir.join(exe_name);
@@ -244,12 +277,6 @@ pub fn apply_update(download_url: &str) -> Result<(), String> {
         return apply_update_to(&fallback, download_url);
     }
     apply_update_to(&current, download_url)
-}
-
-/// Cmd expands `%VAR%` inside double quotes. In a batch file, `%%` is one `%`.
-#[cfg(windows)]
-fn batch_escape(path: &Path) -> String {
-    path.display().to_string().replace('%', "%%")
 }
 
 /// Single-quote a path for `sh`. An embedded `'` becomes `'\''`.
@@ -304,9 +331,12 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
     Ok(())
 }
 
+/// The helper's text. It holds no path: cmd reads a script in the PC's old code page (850, 437, ...), so a path with an
+/// accented letter would come out as another path, and the app would close and not come back. The paths are handed
+/// over in environment variables instead (see start_windows_helper), which are Unicode. Inside quotes, cmd also leaves
+/// `&`, `^`, `%` and the like in them alone.
 #[cfg(windows)]
-fn windows_helper_script(current_exe: &Path, new_exe: &Path, exit_tries: u32, place_tries: u32) -> String {
-    let bak = current_exe.with_extension("exe.bak");
+fn windows_helper_script(exit_tries: u32, place_tries: u32) -> String {
     // Wait for this process to exit, swap the exe, restart, clean up. ZooChattr-data is never touched.
     // - The backup is a copy, and `move /y` replaces the exe in one step, so ZooChattr.exe is never missing, even if
     //   this script is killed partway. If the move can't happen, the old exe simply stays where it is.
@@ -316,99 +346,106 @@ fn windows_helper_script(current_exe: &Path, new_exe: &Path, exit_tries: u32, pl
     // - "Is it running" is an open for append, which fails while an exe runs. Renaming wouldn't tell: a running exe
     //   CAN be renamed. The `if not exist` comes first because `>>` would create a missing file.
     // - A read-only exe would look like a running one to that check, hence the `attrib`.
+    // - `ping` is the pause, about a second per count after the first. `timeout` quits at once when its input isn't a
+    //   keyboard, and then the script would give up before the app has closed.
     // - `start` stops on a Windows error box for a file that isn't there, hence the checks before it.
-    // - Started with `start`, cmd runs this with /K and would stay open, hence the `exit`. It shares a line with
-    //   the `del` because cmd can't read another line from a file it has just deleted.
-    // Cmd expands %VAR% even inside quotes. A folder named "100%" would miss the real exe.
+    // - The `exit` shares a line with the `del` because cmd can't read another line from a file it has just deleted.
     format!(
         "@echo off\r\n\
          setlocal\r\n\
-         set \"timeout=%SystemRoot%\\System32\\timeout.exe\"\r\n\
+         set \"exe=%ZOOCHATTR_UPDATE_EXE%\"\r\n\
+         set \"new=%ZOOCHATTR_UPDATE_NEW%\"\r\n\
+         set \"bak=%ZOOCHATTR_UPDATE_BAK%\"\r\n\
+         set \"ping=%SystemRoot%\\System32\\PING.EXE\"\r\n\
          set made_bak=\r\n\
          set tries=0\r\n\
-         attrib -r \"{current}\" >nul 2>nul\r\n\
+         attrib -r \"%exe%\" >nul 2>nul\r\n\
          :wait\r\n\
-         \"%timeout%\" /t 1 /nobreak >nul\r\n\
-         if not exist \"{current}\" goto swap\r\n\
-         2>nul (>>\"{current}\" (call )) && goto swap\r\n\
+         \"%ping%\" -n 2 127.0.0.1 >nul\r\n\
+         if not exist \"%exe%\" goto swap\r\n\
+         2>nul (>>\"%exe%\" (call )) && goto swap\r\n\
          set /a tries+=1\r\n\
          if %tries% lss {exit_tries} goto wait\r\n\
          goto restart\r\n\
          :swap\r\n\
-         if not exist \"{new}\" goto restart\r\n\
-         if not exist \"{current}\" goto place\r\n\
-         del /f /q \"{bak}\" 2>nul\r\n\
-         copy /b /y \"{current}\" \"{bak}\" >nul 2>nul\r\n\
+         if not exist \"%new%\" goto restart\r\n\
+         if not exist \"%exe%\" goto place\r\n\
+         del /f /q \"%bak%\" 2>nul\r\n\
+         copy /b /y \"%exe%\" \"%bak%\" >nul 2>nul\r\n\
          if errorlevel 1 goto restart\r\n\
          set made_bak=1\r\n\
          :place\r\n\
          set tries=0\r\n\
          :place_again\r\n\
-         move /y \"{new}\" \"{current}\" >nul 2>nul\r\n\
+         move /y \"%new%\" \"%exe%\" >nul 2>nul\r\n\
          if not errorlevel 1 goto placed\r\n\
          set /a tries+=1\r\n\
          if %tries% geq {place_tries} goto keep_old\r\n\
-         \"%timeout%\" /t 1 /nobreak >nul\r\n\
+         \"%ping%\" -n 2 127.0.0.1 >nul\r\n\
          goto place_again\r\n\
          :placed\r\n\
-         if not exist \"{current}\" goto rollback\r\n\
-         start \"\" \"{current}\"\r\n\
+         if not exist \"%exe%\" goto rollback\r\n\
+         start \"\" \"%exe%\"\r\n\
          if errorlevel 1 goto rollback\r\n\
-         \"%timeout%\" /t 3 /nobreak >nul\r\n\
-         if not exist \"{current}\" goto rollback\r\n\
-         2>nul (>>\"{current}\" (call )) && goto rollback\r\n\
+         \"%ping%\" -n 4 127.0.0.1 >nul\r\n\
+         if not exist \"%exe%\" goto rollback\r\n\
+         2>nul (>>\"%exe%\" (call )) && goto rollback\r\n\
          goto finish\r\n\
          :rollback\r\n\
          set tries=0\r\n\
          :rollback_again\r\n\
-         if not exist \"{bak}\" goto restart\r\n\
-         move /y \"{bak}\" \"{current}\" >nul 2>nul\r\n\
+         if not exist \"%bak%\" goto restart\r\n\
+         move /y \"%bak%\" \"%exe%\" >nul 2>nul\r\n\
          if not errorlevel 1 goto restart\r\n\
          set /a tries+=1\r\n\
          if %tries% geq {place_tries} goto rollback_copy\r\n\
-         \"%timeout%\" /t 1 /nobreak >nul\r\n\
+         \"%ping%\" -n 2 127.0.0.1 >nul\r\n\
          goto rollback_again\r\n\
          :rollback_copy\r\n\
-         copy /b /y \"{bak}\" \"{bak}.tmp\" >nul 2>nul\r\n\
+         copy /b /y \"%bak%\" \"%bak%.tmp\" >nul 2>nul\r\n\
          if errorlevel 1 goto restart\r\n\
-         move /y \"{bak}.tmp\" \"{current}\" >nul 2>nul\r\n\
-         if errorlevel 1 del /f /q \"{bak}.tmp\" 2>nul\r\n\
+         move /y \"%bak%.tmp\" \"%exe%\" >nul 2>nul\r\n\
+         if errorlevel 1 del /f /q \"%bak%.tmp\" 2>nul\r\n\
          goto restart\r\n\
          :keep_old\r\n\
-         if defined made_bak del /f /q \"{bak}\" 2>nul\r\n\
+         if defined made_bak del /f /q \"%bak%\" 2>nul\r\n\
          :restart\r\n\
-         if not exist \"{current}\" goto finish\r\n\
-         del /f /q \"{new}\" 2>nul\r\n\
-         start \"\" \"{current}\"\r\n\
+         if not exist \"%exe%\" goto finish\r\n\
+         del /f /q \"%new%\" 2>nul\r\n\
+         start \"\" \"%exe%\"\r\n\
          :finish\r\n\
-         del /f /q \"%~f0\" & exit\r\n",
-        current = batch_escape(current_exe),
-        bak = batch_escape(&bak),
-        new = batch_escape(new_exe),
+         del /f /q \"%~f0\" & exit\r\n"
     )
 }
 
 #[cfg(windows)]
 fn write_and_spawn_windows_helper(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
-    let script = windows_helper_script(current_exe, new_exe, HELPER_EXIT_TRIES, HELPER_PLACE_TRIES);
-    start_windows_helper(current_exe, &script)
+    let script = windows_helper_script(HELPER_EXIT_TRIES, HELPER_PLACE_TRIES);
+    start_windows_helper(current_exe, new_exe, &script).map(|_| ())
 }
 
 #[cfg(windows)]
-fn start_windows_helper(current_exe: &Path, script: &str) -> Result<(), String> {
-    use std::io::Write;
-    let dir = current_exe.parent().unwrap();
-    let helper = dir.join("zoochattr-update.cmd");
-    {
-        let mut file = fs::File::create(&helper).map_err(|err| format!("Couldn't write the update helper: {err}"))?;
-        file.write_all(script.as_bytes())
-            .map_err(|err| format!("Couldn't write the update helper: {err}"))?;
-    }
+fn start_windows_helper(current_exe: &Path, new_exe: &Path, script: &str) -> Result<std::process::Child, String> {
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    /// The helper gets a console without a window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let helper = current_exe.with_file_name("zoochattr-update.cmd");
+    fs::write(&helper, script).map_err(|err| format!("Couldn't write the update helper: {err}"))?;
+    // cmd fills in the variable itself and runs the file as one quoted name. Any path put on this line directly would
+    // be split at a `&`, and `start` can't run a script from such a folder at all. /D and /V:OFF: no autorun commands,
+    // and `!` stays a normal character, whatever this PC's cmd settings are.
     Command::new("cmd")
-        .args(["/C", "start", "", "/MIN", &helper.to_string_lossy()])
+        .raw_arg("/D /E:ON /V:OFF /S /C \"\"%ZOOCHATTR_UPDATE_HELPER%\"\"")
+        .env("ZOOCHATTR_UPDATE_HELPER", &helper)
+        .env("ZOOCHATTR_UPDATE_EXE", current_exe)
+        .env("ZOOCHATTR_UPDATE_NEW", new_exe)
+        .env("ZOOCHATTR_UPDATE_BAK", current_exe.with_extension("exe.bak"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
-        .map_err(|err| format!("Couldn't start the update helper: {err}"))?;
-    Ok(())
+        .map_err(|err| format!("Couldn't start the update helper: {err}"))
 }
 
 #[cfg(not(windows))]
@@ -514,6 +551,39 @@ mod tests {
             Err(SAFETY_CHECK_FAILED.to_string())
         );
     }
+
+    /// A server that takes the connection, sends `answer`, and then says nothing more.
+    fn silent_server(answer: &'static [u8]) -> String {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(answer).unwrap();
+            // Held open for longer than any test waits.
+            std::thread::sleep(Duration::from_secs(60));
+        });
+        url
+    }
+
+    #[test]
+    fn a_server_that_goes_silent_does_not_hold_the_check() {
+        let started = std::time::Instant::now();
+        let limit = Duration::from_millis(300);
+        for answer in [&b""[..], b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"tag"] {
+            assert!(http_get(check_request(&silent_server(answer), limit)).is_err());
+            assert!(http_get(download_request(&silent_server(answer), limit)).is_err());
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_refused_update_can_be_tried_again() {
+        let untrusted = "https://example.test/ZooChattr-portable-9.0.0.zip";
+        for _ in 0..2 {
+            assert_eq!(apply_update(untrusted), Err(SAFETY_CHECK_FAILED.to_string()));
+        }
+    }
 }
 
 /// Runs the real helper text on fake exes in temp folders, started the same way the app starts it.
@@ -537,6 +607,7 @@ mod swap_tests {
         image: String,
         old_bytes: Vec<u8>,
         new_bytes: Vec<u8>,
+        helper_process: std::cell::RefCell<Option<Child>>,
     }
 
     impl Rig {
@@ -568,6 +639,7 @@ mod swap_tests {
                 current,
                 new,
                 image,
+                helper_process: Default::default(),
             }
         }
 
@@ -583,8 +655,10 @@ mod swap_tests {
         }
 
         fn start_helper(&self, exit_tries: u32, place_tries: u32) {
-            let script = windows_helper_script(&self.current, &self.new, exit_tries, place_tries);
-            start_windows_helper(&self.current, &script).unwrap();
+            let script = windows_helper_script(exit_tries, place_tries);
+            assert!(script.is_ascii(), "cmd would misread anything else");
+            let child = start_windows_helper(&self.current, &self.new, &script).unwrap();
+            self.helper_process.replace(Some(child));
         }
 
         fn wait_for_helper(&self, seconds: u64) {
@@ -626,13 +700,10 @@ mod swap_tests {
     impl Drop for Rig {
         fn drop(&mut self) {
             let _ = Command::new("taskkill").args(["/F", "/IM", &self.image]).output();
-            if self.helper.exists() {
-                // A failed test can leave its helper waiting. Stop only the cmd whose command line names this test's folder.
-                let filter = self.dir.file_name().unwrap().to_string_lossy().to_string();
-                let stop = format!(
-                    "Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" | Where-Object {{ $_.CommandLine -like '*{filter}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
-                );
-                let _ = Command::new("powershell").args(["-NoProfile", "-Command", &stop]).output();
+            // A failed test can leave its helper waiting.
+            if let Some(mut helper) = self.helper_process.take() {
+                let _ = helper.kill();
+                let _ = helper.wait();
             }
             // A killed fake lets go of its file a moment later.
             for _ in 0..25 {
@@ -837,12 +908,42 @@ mod swap_tests {
         remove_old_exe(&rig.current);
     }
 
-    #[test]
-    // Folders with & or ^, or with ( ) ; and no space, don't get this far: the helper never starts (see the report).
-    fn percent_signs_spaces_and_brackets_in_the_folder_work() {
-        let rig = Rig::in_folder("odd", "100% zoo (test)");
+    /// Updates once in a folder with this name.
+    fn updates_in(case: &str, folder: &str) {
+        let rig = Rig::in_folder(case, folder);
         rig.start_helper(10, 3);
         rig.wait_for_helper(20);
         rig.assert_swapped();
+    }
+
+    #[test]
+    fn percent_signs_spaces_and_brackets_in_the_folder_work() {
+        updates_in("odd", "100% zoo (test)");
+    }
+
+    #[test]
+    fn accented_letters_in_the_folder_work() {
+        updates_in("accent", "Zoë çhät à la ñ");
+    }
+
+    #[test]
+    fn letters_outside_the_old_code_pages_work() {
+        updates_in("script", "Žoo 動物園 Зоо 🦎");
+    }
+
+    #[test]
+    fn characters_with_a_meaning_in_cmd_work() {
+        updates_in("cmdchars", "a & b ^ c %PATH% !d!");
+        updates_in("nospace", "a&b^(c);d,e=f'g`h+i@j#k$l~m[n]{o}");
+    }
+
+    #[test]
+    fn a_rollback_works_in_such_a_folder_too() {
+        let mut rig = Rig::in_folder("oddback", "Zoë & 動物^園");
+        rig.make_new_exit_at_once();
+        rig.start_helper(10, 3);
+        rig.wait_for_helper(20);
+        rig.assert_old_kept();
+        assert!(rig.app_running(), "the old app should be restarted");
     }
 }
