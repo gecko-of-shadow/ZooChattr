@@ -482,16 +482,24 @@ class ChatController {
     }
   }
 
+  /**
+   * Renews the login, once at a time. Null when Twitch refused it. If you logged in or out while Twitch was
+   * answering, the answer is about the login before: it's dropped, and the login now in use (or null) comes back.
+   */
   private refreshOnce(): Promise<Session | null> {
     if (!this.session) return Promise.resolve(null);
     if (!this.refreshing) {
-      const current = this.session;
-      this.refreshing = refreshSession(current)
+      const { accessToken } = this.session;
+      // Compared by token, not by object: the hourly check puts the same login in a new object, and taking that for
+      // another login would throw the renewed one away after its one-time refresh token was spent.
+      const replaced = () => this.session?.accessToken !== accessToken;
+      this.refreshing = refreshSession(this.session)
         .then(async (next) => {
-          if (next && this.session === current) {
-            const remembered = await this.persistSession(next);
-            this.setSession(next, remembered);
-          }
+          if (replaced()) return this.session;
+          if (!next) return null;
+          const remembered = await this.persistSession(next);
+          if (replaced()) return this.session;
+          this.setSession(next, remembered);
           return next;
         })
         .finally(() => {
@@ -547,10 +555,14 @@ class ChatController {
 
   private async validateHourly(): Promise<void> {
     if (!this.session) return;
+    const { accessToken } = this.session;
     try {
-      const info = await validateToken(this.session.accessToken);
+      const info = await validateToken(accessToken);
+      const session = this.session;
+      // Renewed or logged out while Twitch was answering: the answer is about a token no longer in use.
+      if (session?.accessToken !== accessToken) return;
       if (!info) await this.recoverAuth();
-      else this.session = { ...this.session, expiresAt: Date.now() + (info.expires_in || 4 * 3600) * 1000 };
+      else this.session = { ...session, expiresAt: Date.now() + (info.expires_in || 4 * 3600) * 1000 };
     } catch {
       // Offline; try again next hour.
     }
