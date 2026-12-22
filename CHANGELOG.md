@@ -9,7 +9,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - Installing an update works when ZooChattr sits in a folder whose path has an accented or non-Latin letter, `&` or `^`. Before, Install closed the app and it did not come back. The version you update from does the installing, so from such a folder this fix has to be downloaded by hand once.
 - The update check no longer freezes the window when GitHub stops answering. It gives up after 20 seconds, and a download that stands still gives up after 30. The window also keeps working while an update downloads.
 - Memory and saved chat no longer grow until you restart. ZooChattr stops remembering every line it ever saved, and lines older than 48 hours are removed from the saved logs every 6 hours instead of only at startup, including the logs of channels you left.
-- You stay logged in. A Twitch login that was renewed at a bad moment (connection lost, or two renewals at once) was thrown away, which logged you out about once a week.
+- You stay logged in. A Twitch login renewed at a bad moment (during the hourly login check, or just before the connection dropped) was thrown away, which logged you out about once a week.
 - Chat said while ZooChattr was closed is filled in again without a history server read token. When your own history server can't be asked (no read token saved, or it doesn't record that channel), ZooChattr now asks the public recent-messages service (recent-messages.robotty.de, 24 hours, newest 800 lines per channel). Before, the built-in history server address without a token silently skipped the fill. Switch it off in Settings → Account & history → Fill in from recent-messages.
 
 ## [0.7.12] - 2026-12-15
