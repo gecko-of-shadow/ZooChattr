@@ -33,15 +33,14 @@ describe("installUpdate", () => {
     const loading = vi.spyOn(toast, "loading").mockReturnValue("the-toast");
     const error = vi.spyOn(toast, "error").mockReturnValue("the-toast");
     // Outside the desktop app installing always fails.
-    installUpdate("https://example.test/a.zip");
-    installUpdate("https://example.test/a.zip");
+    const url = "https://example.test/a.zip";
+    await Promise.all([installUpdate(url), installUpdate(url)]);
     expect(loading).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0][1]).toMatchObject({ id: "the-toast", description: "Updates only install from the desktop app." });
 
-    installUpdate("https://example.test/a.zip");
+    await installUpdate(url);
     expect(loading).toHaveBeenCalledTimes(2);
-    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2));
     vi.restoreAllMocks();
   });
 });

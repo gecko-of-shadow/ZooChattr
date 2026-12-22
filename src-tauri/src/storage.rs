@@ -1,9 +1,9 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs::{self, OpenOptions},
-    io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -175,6 +175,11 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether a line saved at `ts` is past its 48 hours. One without a usable time stays.
+fn expired(ts: Option<u64>, now: u64) -> bool {
+    ts.is_some_and(|ts| ts < now.saturating_sub(HISTORY_TTL_MS))
+}
+
 /// The only field read when trimming, so a big log goes through quickly.
 #[derive(serde::Deserialize)]
 struct SavedAt {
@@ -185,6 +190,10 @@ struct SavedAt {
 fn line_ts_ms(line: &[u8]) -> serde_json::Result<Option<u64>> {
     let saved: SavedAt = serde_json::from_slice(line)?;
     Ok(saved.ts.and_then(|ts| ts.as_u64()))
+}
+
+fn row_ts_ms(row: &serde_json::Value) -> Option<u64> {
+    row.get("ts").and_then(serde_json::Value::as_u64)
 }
 
 fn remember_line(items: &mut Vec<serde_json::Value>, index: &mut HashMap<String, usize>, value: serde_json::Value) {
@@ -210,11 +219,25 @@ fn park_legacy_file(legacy: &Path) {
     let _ = fs::rename(legacy, dest);
 }
 
+fn remove_if_there(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
+/// Where a trim writes the shorter copy of `log`.
+fn trim_copy_file(log: &Path) -> PathBuf {
+    log.with_extension("jsonl.trim")
+}
+
 /// Writes a file next to `path` and puts it in its place once it's on disk, so `path` is never half-written.
 fn replace_file(path: &Path, write: impl FnOnce(&mut BufWriter<fs::File>) -> io::Result<()>) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    // A trim under way has read the old file. Without its copy it can't put the old lines back.
+    remove_if_there(&trim_copy_file(path))?;
     let tmp = path.with_extension("jsonl.tmp");
     let write_tmp = || {
         let mut out = BufWriter::new(fs::File::create(&tmp)?);
@@ -255,37 +278,75 @@ fn for_each_line(reader: impl BufRead, mut each: impl FnMut(&[u8]) -> io::Result
     }
 }
 
+fn hold(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Whether the log starts with a line that may stay. Lines are saved in time order, near enough, so then there's
 /// nothing to drop yet. A first line that is damaged, or dated in the future by a wrong clock, says nothing.
 fn starts_current(log: &Path, now: u64) -> io::Result<bool> {
     let mut first = Vec::new();
     BufReader::new(fs::File::open(log)?).read_until(b'\n', &mut first)?;
-    if first.is_empty() {
-        return Ok(true);
-    }
-    let current = now.saturating_sub(HISTORY_TTL_MS)..=now.saturating_add(DAY_MS);
-    Ok(matches!(line_ts_ms(&first), Ok(Some(ts)) if current.contains(&ts)))
+    Ok(matches!(line_ts_ms(&first), Ok(Some(ts)) if !expired(Some(ts), now) && ts <= now.saturating_add(DAY_MS)))
 }
 
-/// Drops the lines older than 48 hours, and damaged ones. Goes line by line, so the size of the log costs time but no
-/// memory. A log with nothing left is deleted.
-fn trim_log(log: &Path, now: u64) -> io::Result<()> {
-    if starts_current(log, now)? {
-        return Ok(());
-    }
-    let cutoff = now.saturating_sub(HISTORY_TTL_MS);
-    let mut kept = false;
-    replace_file(log, |out| {
-        for_each_line(BufReader::new(fs::File::open(log)?), |line| {
-            if line_ts_ms(line).is_ok_and(|ts| ts.is_none_or(|ts| ts >= cutoff)) {
-                kept = true;
-                out.write_all(line)?;
-                out.write_all(b"\n")?;
-            }
-            Ok(())
-        })
+/// A trim halfway: `copy` holds what may stay of the first `size` bytes of `saved`.
+struct Trim {
+    log: PathBuf,
+    saved: fs::File,
+    size: u64,
+    copy: fs::File,
+}
+
+/// The long part of a trim, without the lock, so new lines are saved meanwhile. Goes line by line: the size of the log
+/// costs time but no memory. `None` when there's nothing to drop.
+fn start_trim(log: &Path, now: u64, lock: &Mutex<()>) -> io::Result<Option<Trim>> {
+    let (saved, size, copy) = {
+        let _guard = hold(lock);
+        if starts_current(log, now)? {
+            return Ok(None);
+        }
+        let saved = fs::File::open(log)?;
+        let size = saved.metadata()?.len();
+        (saved, size, fs::File::create(trim_copy_file(log))?)
+    };
+    let mut out = BufWriter::new(&copy);
+    for_each_line(BufReader::new((&saved).take(size)), |line| {
+        if line_ts_ms(line).is_ok_and(|ts| !expired(ts, now)) {
+            out.write_all(line)?;
+            out.write_all(b"\n")?;
+        }
+        Ok(())
     })?;
-    if kept { Ok(()) } else { fs::remove_file(log) }
+    out.flush()?;
+    drop(out);
+    // Now, not only at the end: there the lock is held.
+    copy.sync_all()?;
+    Ok(Some(Trim { log: log.to_path_buf(), saved, size, copy }))
+}
+
+/// Adds the lines saved since the trim started and puts the copy in the log's place. Fails, and changes nothing, when
+/// the chat was cleared meanwhile: that removes the copy too.
+fn finish_trim(trim: Trim, lock: &Mutex<()>) -> io::Result<()> {
+    let Trim { log, mut saved, size, mut copy } = trim;
+    let _guard = hold(lock);
+    saved.seek(SeekFrom::Start(size))?;
+    io::copy(&mut saved, &mut copy)?;
+    copy.sync_all()?;
+    let empty = copy.metadata()?.len() == 0;
+    // Not every drive lets an open file be replaced.
+    drop((saved, copy));
+    fs::rename(trim_copy_file(&log), &log)?;
+    if empty { fs::remove_file(&log) } else { Ok(()) }
+}
+
+/// Drops the lines older than 48 hours, and damaged ones. A log with nothing left is deleted.
+fn trim_log(log: &Path, now: u64, lock: &Mutex<()>) -> io::Result<()> {
+    let done = start_trim(log, now, lock).and_then(|trim| trim.map_or(Ok(()), |trim| finish_trim(trim, lock)));
+    if done.is_err() {
+        let _ = fs::remove_file(trim_copy_file(log));
+    }
+    done
 }
 
 /// The newest `max` lines, oldest first, read from the last `max_bytes` of the log.
@@ -321,8 +382,7 @@ fn migrate_legacy(legacy: &Path, log: &Path, now: u64) -> io::Result<()> {
         park_legacy_file(legacy);
         return Ok(());
     };
-    let cutoff = now.saturating_sub(HISTORY_TTL_MS);
-    rows.retain(|row| row.get("ts").and_then(serde_json::Value::as_u64).is_none_or(|ts| ts >= cutoff));
+    rows.retain(|row| !expired(row_ts_ms(row), now));
     replace_file(log, |out| {
         write_rows(out, &rows)?;
         match fs::File::open(log) {
@@ -334,13 +394,12 @@ fn migrate_legacy(legacy: &Path, log: &Path, now: u64) -> io::Result<()> {
     fs::remove_file(legacy)
 }
 
-/// Load one channel: its newest lines, as many as the page can show. The log is trimmed first.
+/// Load one channel: its newest lines, as many as the page can show, without those older than 48 hours. Dropping those
+/// from the file is left to the next trim, so a big log doesn't hold up the start.
 pub fn load_chat_history(data: &DataDir, channel: &str) -> Result<Option<serde_json::Value>, String> {
     let log = chat_log_file(data, channel)?;
     let now = now_ms();
     migrate_legacy(&chat_file(data, channel)?, &log, now).map_err(|err| format!("Couldn't read chat history: {err}"))?;
-    // A log that can't be trimmed now can still be read; the next trim tries again.
-    let _ = trim_log(&log, now);
     let lines = match newest_lines(&log, LOAD_MAX_LINES, LOAD_MAX_BYTES) {
         Ok(lines) => lines,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -349,30 +408,47 @@ pub fn load_chat_history(data: &DataDir, channel: &str) -> Result<Option<serde_j
     let mut items = Vec::new();
     let mut index = HashMap::new();
     for line in &lines {
-        if let Ok(value) = serde_json::from_slice(line) {
+        if let Ok(value) = serde_json::from_slice(line)
+            && !expired(row_ts_ms(&value), now)
+        {
             remember_line(&mut items, &mut index, value);
         }
     }
     Ok((!items.is_empty()).then_some(serde_json::Value::Array(items)))
 }
 
-/// Trims every saved log, also those of channels you left. `lock` is taken for one log at a time, so new lines never
-/// wait for more than one. A log that can't be trimmed (another program has it open) waits for the next time.
+/// Trims every saved log, also those of channels you left. `lock` is only held for moments, so saving, clearing and
+/// quitting don't wait for it. A log that can't be trimmed (another program has it open) waits for the next time.
 pub fn trim_chat_history(data: &DataDir, lock: &Mutex<()>) -> Result<(), String> {
+    /// Two trims at once would write the same copy.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = hold(&ONE_AT_A_TIME);
     let entries = match fs::read_dir(chat_dir(data)) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(format!("Couldn't open the chat history folder: {err}")),
     };
-    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
+    for path in paths {
+        // A channel name has no dot. A file set aside is called name.corrupt-123.json, and stays.
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        if name.ends_with(".jsonl") {
-            let _ = trim_log(&path, now_ms());
-        } else if name.ends_with(".jsonl.tmp") {
+        let _ = match name.split_once('.') {
+            Some((_, "jsonl")) => trim_log(&path, now_ms(), lock),
+            Some((_, "json")) => {
+                let log = path.with_extension("jsonl");
+                let moved = {
+                    let _guard = hold(lock);
+                    migrate_legacy(&path, &log, now_ms())
+                };
+                moved.and_then(|()| trim_log(&log, now_ms(), lock))
+            }
             // Left by a crash partway. Nothing is being written now: that takes the lock.
-            let _ = fs::remove_file(&path);
-        }
+            Some((_, "jsonl.tmp" | "jsonl.trim")) => {
+                let _guard = hold(lock);
+                fs::remove_file(&path)
+            }
+            _ => Ok(()),
+        };
     }
     Ok(())
 }
@@ -391,7 +467,18 @@ pub fn save_chat_history(data: &DataDir, channel: &str, messages: &serde_json::V
     Ok(())
 }
 
-/// Append lines to the JSONL log in one write. Does not read or rewrite the file.
+/// Whether the last write was cut off partway through a line.
+fn ends_mid_line(log: &mut fs::File) -> io::Result<bool> {
+    if log.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    let mut last = [0];
+    log.seek(SeekFrom::End(-1))?;
+    log.read_exact(&mut last)?;
+    Ok(last != *b"\n")
+}
+
+/// Append lines to the JSONL log in one write. Does not rewrite the file.
 pub fn append_chat_history(data: &DataDir, channel: &str, messages: &serde_json::Value) -> Result<u64, String> {
     let list = messages
         .as_array()
@@ -403,17 +490,22 @@ pub fn append_chat_history(data: &DataDir, channel: &str, messages: &serde_json:
     if let Some(dir) = log.parent() {
         fs::create_dir_all(dir).map_err(|err| format!("Couldn't make the chat history folder: {err}"))?;
     }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&log)
+        .map_err(|err| format!("Couldn't write chat history: {err}"))?;
     let mut chunk = String::new();
+    // Glued to half a line, the first new one would be lost with it.
+    if ends_mid_line(&mut file).map_err(|err| format!("Couldn't write chat history: {err}"))? {
+        chunk.push('\n');
+    }
     for item in list {
         let line = serde_json::to_string(item).map_err(|err| err.to_string())?;
         chunk.push_str(&line);
         chunk.push('\n');
     }
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log)
-        .map_err(|err| format!("Couldn't write chat history: {err}"))?;
     file.write_all(chunk.as_bytes())
         .map_err(|err| format!("Couldn't write chat history: {err}"))?;
     // Durability before quit exits. This is the small new chunk, not the whole log.
@@ -423,17 +515,15 @@ pub fn append_chat_history(data: &DataDir, channel: &str, messages: &serde_json:
 }
 
 fn remove_history_file(path: &Path) -> Result<(), String> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!("Couldn't clear chat history: {err}")),
-    }
+    remove_if_there(path).map_err(|err| format!("Couldn't clear chat history: {err}"))
 }
 
 pub fn clear_chat_history(data: &DataDir, channel: Option<&str>) -> Result<(), String> {
     if let Some(name) = channel {
-        remove_history_file(&chat_file(data, name)?)?;
-        remove_history_file(&chat_log_file(data, name)?)?;
+        let log = chat_log_file(data, name)?;
+        for file in [chat_file(data, name)?, trim_copy_file(&log), log] {
+            remove_history_file(&file)?;
+        }
         Ok(())
     } else {
         let dir = chat_dir(data);
@@ -826,6 +916,54 @@ mod tests {
     }
 
     #[test]
+    fn lines_saved_during_a_trim_are_kept() {
+        let data = temp_data_dir("chat-trim-append");
+        let lock = Mutex::new(());
+        let now = now_ms();
+        let log = write_log(&data, "jinnytty", (chat_line("a", now - 49 * HOUR_MS) + &chat_line("b", now)).as_bytes());
+        let trim = start_trim(&log, now, &lock).unwrap().unwrap();
+        assert!(lock.try_lock().is_ok(), "saving must not wait for the long part");
+        append_chat_history(&data, "jinnytty", &serde_json::json!([{ "id": "c", "text": "hi", "ts": now }])).unwrap();
+        finish_trim(trim, &lock).unwrap();
+        assert_eq!(fs::read_to_string(&log).unwrap(), chat_line("b", now) + &chat_line("c", now));
+        assert!(!trim_copy_file(&log).exists());
+    }
+
+    #[test]
+    fn chat_cleared_during_a_trim_stays_cleared() {
+        for channel in [None, Some("jinnytty")] {
+            let data = temp_data_dir(&format!("chat-trim-clear-{}", channel.is_some()));
+            let lock = Mutex::new(());
+            let now = now_ms();
+            let log = write_log(&data, "jinnytty", (chat_line("a", now - 49 * HOUR_MS) + &chat_line("b", now)).as_bytes());
+            let trim = start_trim(&log, now, &lock).unwrap().unwrap();
+            clear_chat_history(&data, channel).unwrap();
+            append_chat_history(&data, "jinnytty", &serde_json::json!([{ "id": "c", "text": "hi", "ts": now }])).unwrap();
+            assert!(finish_trim(trim, &lock).is_err());
+            assert_eq!(loaded_ids(&data, "jinnytty"), ["c"]);
+        }
+    }
+
+    #[test]
+    fn a_line_saved_after_half_a_line_is_kept() {
+        let data = temp_data_dir("chat-half-line");
+        let now = now_ms();
+        write_log(&data, "jinnytty", (chat_line("a", now) + "{\"id\":\"b\",\"te").as_bytes());
+        append_chat_history(&data, "jinnytty", &serde_json::json!([{ "id": "c", "text": "hi", "ts": now }])).unwrap();
+        assert_eq!(loaded_ids(&data, "jinnytty"), ["a", "c"]);
+    }
+
+    #[test]
+    fn loading_skips_old_lines_and_leaves_the_file_alone() {
+        let data = temp_data_dir("chat-load-old");
+        let now = now_ms();
+        let bytes = chat_line("a", now - 49 * HOUR_MS) + &chat_line("b", now);
+        let log = write_log(&data, "jinnytty", bytes.as_bytes());
+        assert_eq!(loaded_ids(&data, "jinnytty"), ["b"]);
+        assert_eq!(fs::read_to_string(&log).unwrap(), bytes);
+    }
+
+    #[test]
     fn a_trim_also_covers_channels_you_left() {
         let data = temp_data_dir("chat-left");
         let now = now_ms();
@@ -835,11 +973,15 @@ mod tests {
         fs::write(&half_done, b"cut off").unwrap();
         let parked = kept.with_file_name("other.corrupt-1.json");
         fs::write(&parked, b"{}").unwrap();
+        // Left while an old version still saved chat this way.
+        let old_way = kept.with_file_name("left_last_year.json");
+        fs::write(&old_way, serde_json::json!([{ "id": "a", "text": "hi", "ts": 1 }]).to_string()).unwrap();
         trim_chat_history(&data, &Mutex::new(())).unwrap();
         assert!(!left.exists(), "nothing in it was newer than 48 hours");
         assert!(kept.exists());
         assert!(!half_done.exists(), "a leftover of a cut-off trim goes too");
         assert!(parked.exists(), "a file set aside is never deleted");
+        assert!(!old_way.exists() && !old_way.with_extension("jsonl").exists());
     }
 
     #[test]

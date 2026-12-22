@@ -150,16 +150,25 @@ export async function refreshSession(session: Session): Promise<Session | null> 
   if (res.status === 400 || res.status === 401) return null;
   if (!res.ok) throw new Error(`Couldn't refresh login: ${await readError(res)}`);
   const tokens = (await res.json()) as TokenResponse;
-  // The old refresh token is spent now (each works once), so whatever the check says, these tokens must not be lost.
-  const info = await validateToken(tokens.access_token).catch(() => null);
+  // The old refresh token is spent now, so nothing may come between this answer and saving it. The next hourly check
+  // notices a changed name.
   return {
     ...session,
-    login: info?.login ?? session.login,
-    userId: info?.user_id ?? session.userId,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token ?? session.refreshToken,
-    expiresAt: Date.now() + (info?.expires_in || tokens.expires_in || 3600) * 1000,
-    scopes: info?.scopes ?? tokens.scope ?? session.scopes,
+    expiresAt: Date.now() + (tokens.expires_in || 3600) * 1000,
+    scopes: tokens.scope ?? session.scopes,
+  };
+}
+
+/** The login with what Twitch says about its token now. */
+export function withAnswer(session: Session, info: ValidateResponse): Session {
+  return {
+    ...session,
+    login: info.login,
+    userId: info.user_id,
+    scopes: info.scopes ?? session.scopes,
+    expiresAt: Date.now() + (info.expires_in || 4 * 3600) * 1000,
   };
 }
 

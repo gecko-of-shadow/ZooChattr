@@ -30,7 +30,8 @@ struct AppState {
     /// Two saves of settings.json or window.json must not share the temp file at once. Taken on the window's own
     /// thread, so nothing slow may hold it.
     save_lock: Mutex<()>,
-    /// One reader or writer of the chat logs at a time. Only taken off the window's thread: a big log takes seconds.
+    /// One reader or writer of the chat logs at a time. Only taken off the window's thread, because a slow drive can
+    /// hold it for a while. Quitting waits for it, 2 seconds at most, so nothing may keep it for longer than a moment.
     history_lock: Mutex<()>,
     /// Closing the window hides it in the tray (chats stay connected) instead of quitting.
     close_to_tray: AtomicBool,

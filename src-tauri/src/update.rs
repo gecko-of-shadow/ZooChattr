@@ -142,6 +142,11 @@ pub struct UpdateInfo {
     pub published_at: String,
 }
 
+/// Gives up after `limit`. Connecting has a limit of its own in ureq, 30 seconds unless it's set.
+fn check_request(url: &str, limit: Duration) -> ureq::Request {
+    ureq::AgentBuilder::new().timeout_connect(limit).timeout(limit).build().get(url)
+}
+
 /// Gives up once nothing has arrived for `stall`, however long the whole download takes.
 fn download_request(url: &str, stall: Duration) -> ureq::Request {
     ureq::AgentBuilder::new().timeout_connect(stall).timeout_read(stall).timeout_write(stall).build().get(url)
@@ -168,7 +173,7 @@ pub fn check_for_update() -> Result<Option<UpdateInfo>, String> {
         return Ok(None);
     }
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let bytes = http_get(ureq::get(&url).timeout(CHECK_LIMIT))?;
+    let bytes = http_get(check_request(&url, CHECK_LIMIT))?;
     let body: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|err| format!("GitHub's reply wasn't JSON: {err}"))?;
     let tag = body
@@ -566,7 +571,7 @@ mod tests {
         let started = std::time::Instant::now();
         let limit = Duration::from_millis(300);
         for answer in [&b""[..], b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"tag"] {
-            assert!(http_get(ureq::get(&silent_server(answer)).timeout(limit)).is_err());
+            assert!(http_get(check_request(&silent_server(answer), limit)).is_err());
             assert!(http_get(download_request(&silent_server(answer), limit)).is_err());
         }
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -929,7 +934,7 @@ mod swap_tests {
     #[test]
     fn characters_with_a_meaning_in_cmd_work() {
         updates_in("cmdchars", "a & b ^ c %PATH% !d!");
-        updates_in("cmdnospace", "a&b^(c);d,e=f'g`h+i@j#k$l~m[n]{o}");
+        updates_in("nospace", "a&b^(c);d,e=f'g`h+i@j#k$l~m[n]{o}");
     }
 
     #[test]

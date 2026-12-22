@@ -115,24 +115,27 @@ export async function applyUpdate(downloadUrl: string): Promise<void> {
   await invoke("apply_update", { downloadUrl });
 }
 
-let installing = false;
+let installing: Promise<void> | null = null;
 
-/** Install from a toast or event: on failure, say why and offer the Releases page for a manual download. */
-export function installUpdate(downloadUrl: string): void {
+/**
+ * Installs with a message on screen the whole time: on failure it says why and offers the Releases page for a manual
+ * download. Settles when that's done; never rejects.
+ */
+export function installUpdate(downloadUrl: string): Promise<void> {
   // The window keeps working during the download, so this can be asked for twice.
-  if (installing) return;
-  installing = true;
-  const id = toast.loading("Downloading the update…", { description: "ZooChattr restarts by itself when it's ready." });
-  void applyUpdate(downloadUrl)
-    .catch((err) => {
-      toast.error("Couldn't install the update", {
-        id,
-        description: updateErrorText(err),
-        duration: 20_000,
-        action: { label: "Releases", onClick: () => void openExternal(RELEASES_URL) },
-      });
-    })
-    .finally(() => {
-      installing = false;
+  if (installing) return installing;
+  const id = toast.loading("Downloading the update…", {
+    description: "ZooChattr restarts by itself when it's ready. Your channels stay in ZooChattr-data.",
+  });
+  installing = applyUpdate(downloadUrl).catch((err) => {
+    // Only now: after a success ZooChattr is about to close.
+    installing = null;
+    toast.error("Couldn't install the update", {
+      id,
+      description: updateErrorText(err),
+      duration: 20_000,
+      action: { label: "Releases", onClick: () => void openExternal(RELEASES_URL) },
     });
+  });
+  return installing;
 }

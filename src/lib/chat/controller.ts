@@ -24,7 +24,7 @@ import { channelFromParam, type IrcMessage } from "@/lib/irc/parser";
 import * as platform from "@/lib/platform";
 import { startTts, ttsEngine } from "@/lib/tts/live";
 import { fetchLatestRelease, inVerifyMode, installUpdate, isNewerVersion, setVerifyMode } from "@/lib/updates";
-import { refreshSession, revokeToken, validateToken, type Session } from "@/lib/twitch/auth";
+import { refreshSession, revokeToken, validateToken, withAnswer, type Session } from "@/lib/twitch/auth";
 import {
   HelixUnauthorizedError,
   fetchChannelBadges,
@@ -463,15 +463,7 @@ class ChatController {
   private async revalidate(session: Session): Promise<Session | null> {
     try {
       const info = await validateToken(session.accessToken);
-      if (info) {
-        return {
-          ...session,
-          login: info.login,
-          userId: info.user_id,
-          scopes: info.scopes ?? session.scopes,
-          expiresAt: Date.now() + (info.expires_in || 4 * 3600) * 1000,
-        };
-      }
+      if (info) return withAnswer(session, info);
       const refreshed = await refreshSession(session);
       if (refreshed) {
         await this.persistSession(refreshed);
@@ -564,15 +556,21 @@ class ChatController {
       // Renewed or logged out while Twitch was answering: the answer is about a token no longer in use.
       if (session?.accessToken !== accessToken) return;
       if (!info) await this.recoverAuth();
-      else this.session = { ...session, expiresAt: Date.now() + (info.expires_in || 4 * 3600) * 1000 };
+      else {
+        const { auth } = get();
+        this.setSession(withAnswer(session, info), auth.status === "logged_in" && auth.remembered);
+      }
     } catch {
       // Offline; try again next hour.
     }
   }
 
   async completeLogin(session: Session): Promise<void> {
+    // In use before it's saved: a renewal of the login before it may answer meanwhile, and must see it was replaced.
+    this.setSession(session);
     const remembered = await this.persistSession(session);
-    this.setSession(session, remembered);
+    if (this.session?.accessToken !== session.accessToken) return;
+    this.setSession(this.session, remembered);
     this.read.restart("Logging in");
     this.startWrite();
     void this.loadGlobalBadges();
@@ -1470,18 +1468,20 @@ class ChatController {
 
   /** Wipe every saved chat log (Settings → Storage). */
   async clearSavedHistory(): Promise<void> {
+    // Before the wipe, so a save that starts meanwhile can't write these lines again. And after it, because a log that
+    // was still loading may have put its lines on screen.
+    this.forgetShownHistory();
+    if (!(await this.wipeSavedHistory())) return;
+    this.forgetShownHistory();
+    toast("Chat history cleared", { description: "Saved logs for every channel are gone." });
+  }
+
+  private forgetShownHistory(): void {
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
-    // Emptied before the wipe, so a save that starts meanwhile can't write these lines again.
-    set((state) => {
-      const channels = { ...state.channels };
-      for (const [name, view] of Object.entries(channels)) {
-        channels[name] = { ...view, messages: [] };
-      }
-      return { channels };
-    });
-    if (!(await this.wipeSavedHistory())) return;
-    toast("Chat history cleared", { description: "Saved logs for every channel are gone." });
+    set((state) => ({
+      channels: Object.fromEntries(Object.entries(state.channels).map(([name, view]) => [name, { ...view, messages: [] }])),
+    }));
   }
 
   /** Replaces every preference (not the channel list or view) with the ones from a backup or the defaults. */
@@ -1904,7 +1904,7 @@ class ChatController {
         duration: 20_000,
         action: {
           label: "Install",
-          onClick: () => installUpdate(info.downloadUrl),
+          onClick: () => void installUpdate(info.downloadUrl),
         },
       });
     } catch {
@@ -1933,7 +1933,7 @@ class ChatController {
         duration: 20_000,
         action: {
           label: "Install",
-          onClick: () => installUpdate(info.downloadUrl),
+          onClick: () => void installUpdate(info.downloadUrl),
         },
       });
     } catch (err) {
@@ -2038,7 +2038,8 @@ class ChatController {
     } catch {
       next = undefined;
     }
-    if (next === null) await this.recoverAuth();
+    // Null without a session: you logged out meanwhile, and that has reconnected the chat already.
+    if (next === null && this.session) await this.recoverAuth();
   }
 
   /** A channel was just added: show its live dot without waiting a whole poll. */

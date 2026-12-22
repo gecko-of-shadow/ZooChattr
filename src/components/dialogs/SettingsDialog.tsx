@@ -32,7 +32,7 @@ import { emoteRegistry } from "@/lib/emotes/registry";
 import { PROVIDER_LABELS, THIRD_PARTY_PROVIDERS } from "@/lib/emotes/types";
 import { historyTokenSaved, isTauri, openExternal, saveHistoryToken } from "@/lib/platform";
 import { SETTINGS_SEARCH_CATALOG, settingsSearchHelpers, type SettingsSearchHelpers } from "@/lib/settingsSearch";
-import { VERIFY_UPDATES_OFF, applyUpdate, fetchLatestRelease, inVerifyMode, isNewerVersion, updateErrorText, type UpdateInfo } from "@/lib/updates";
+import { VERIFY_UPDATES_OFF, fetchLatestRelease, inVerifyMode, installUpdate, isNewerVersion, type UpdateInfo } from "@/lib/updates";
 import { normalizeChannelName } from "@/lib/twitch/messages";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
@@ -999,24 +999,20 @@ function UpdateRow() {
   const install = async () => {
     if (!latest) return;
     setBusy("install");
-    setStatus("Downloading update… ZooChattr will restart. Your channels stay in ZooChattr-data.");
-    try {
-      // Settings webview cannot call apply_update — ask main to install.
-      if (isTauri) {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        if (getCurrentWindow().label === "settings") {
-          const { emit } = await import("@tauri-apps/api/event");
-          await emit("install-update-requested", { downloadUrl: latest.downloadUrl });
-          setStatus("Handing install to the main window… ZooChattr will restart.");
-          return;
-        }
+    setStatus("");
+    // Settings webview cannot call apply_update — ask main to install.
+    if (isTauri) {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      if (getCurrentWindow().label === "settings") {
+        const { emit } = await import("@tauri-apps/api/event");
+        await emit("install-update-requested", { downloadUrl: latest.downloadUrl });
+        setStatus("Handing install to the main window… ZooChattr will restart.");
+        return;
       }
-      await applyUpdate(latest.downloadUrl);
-    } catch (err) {
-      // Includes "This update didn't pass its safety check. Nothing was changed." (Releases button is right here).
-      setStatus(updateErrorText(err));
-      setBusy(null);
     }
+    // Its message stays on screen when you close Settings or go to another page during the download.
+    await installUpdate(latest.downloadUrl);
+    setBusy(null);
   };
 
   const newer = latest && version && version !== "dev" && isNewerVersion(latest.version, version);

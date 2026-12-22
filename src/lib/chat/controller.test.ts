@@ -711,6 +711,21 @@ describe("chat controller view and history", () => {
     });
   });
 
+  it("Clear history also covers a log that is still loading", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    let loaded: (messages: ChatMessage[]) => void = () => undefined;
+    vi.spyOn(platform, "loadChatHistory").mockImplementation(() => new Promise((resolve) => (loaded = resolve)));
+    const restore = (chat as unknown as { restoreHistory: (channels: string[]) => Promise<void> }).restoreHistory.bind(chat);
+    const loading = restore(["geckotown"]);
+    vi.spyOn(platform, "clearChatHistory").mockImplementation(async () => {
+      loaded([line("geckotown", "old")]);
+      await loading;
+      expect(useChat.getState().channels.geckotown.messages.length).toBeGreaterThan(0);
+    });
+    await chat.clearSavedHistory();
+    expect(useChat.getState().channels.geckotown.messages).toEqual([]);
+  });
+
   it("says so when Clear history fails", async () => {
     const error = vi.spyOn(toast, "error");
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });

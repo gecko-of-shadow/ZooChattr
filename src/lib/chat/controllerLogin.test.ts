@@ -17,6 +17,8 @@ interface Internals {
   armFollows: () => void;
   freshSession: () => Promise<Session | null>;
   validateHourly: () => Promise<void>;
+  onHelixPollUnauthorized: () => Promise<void>;
+  pollAuthRetryAt: number;
 }
 const internal = chat as unknown as Internals;
 
@@ -31,8 +33,6 @@ class FakeTwitch {
   refreshes = 0;
   validateMs = 40;
   refreshMs = 100;
-  /** The next checks of a token fail the way a dropped connection does. */
-  failValidations = 0;
 
   login(): Session {
     const pair = this.issue();
@@ -62,10 +62,6 @@ class FakeTwitch {
   readonly fetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
     const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
     if (input.endsWith("/oauth2/validate")) {
-      if (this.failValidations > 0) {
-        this.failValidations--;
-        throw new TypeError("connection dropped");
-      }
       const token = (init.headers as Record<string, string>).Authorization.replace("OAuth ", "");
       const left = (this.access.get(token) ?? 0) - Date.now();
       await new Promise((resolve) => setTimeout(resolve, this.validateMs));
@@ -87,6 +83,9 @@ describe("staying logged in", () => {
   let twitch: FakeTwitch;
   /** What the credential store holds. */
   let stored: Session | null;
+  /** How long the credential store takes for each call. */
+  let storeMs: number;
+  const storeTime = () => (storeMs ? new Promise((resolve) => setTimeout(resolve, storeMs)) : null);
 
   function logIn(session: Session): void {
     internal.session = session;
@@ -98,14 +97,22 @@ describe("staying logged in", () => {
     vi.useFakeTimers();
     vi.stubGlobal("document", { hasFocus: () => true, hidden: false });
     twitch = new FakeTwitch();
+    storeMs = 0;
     vi.stubGlobal("fetch", vi.fn(twitch.fetch));
-    vi.spyOn(platform, "saveSession").mockImplementation(async (session) => void (stored = session));
-    vi.spyOn(platform, "clearSession").mockImplementation(async () => void (stored = null));
+    vi.spyOn(platform, "saveSession").mockImplementation(async (session) => {
+      stored = session;
+      await storeTime();
+    });
+    vi.spyOn(platform, "clearSession").mockImplementation(async () => {
+      stored = null;
+      await storeTime();
+    });
     vi.spyOn(internal.read, "restart").mockImplementation(() => undefined);
     vi.spyOn(internal, "startWrite").mockImplementation(() => undefined);
     vi.spyOn(internal, "armFollows").mockImplementation(() => undefined);
     internal.refreshing = null;
     internal.recoveringAuth = false;
+    internal.pollAuthRetryAt = 0;
     useChat.setState({ settings: { ...DEFAULT_SETTINGS, channels: [] }, channels: {} });
   });
 
@@ -151,13 +158,57 @@ describe("staying logged in", () => {
     expect((internal.session?.expiresAt ?? 0) - Date.now()).toBeGreaterThan(TOKEN_LIFE - HOUR);
   });
 
-  it("keeps the new tokens when Twitch renews the login but the check after it fails", async () => {
+  it("saves the renewed login at once, without waiting for a check", async () => {
     logIn({ ...twitch.login(), expiresAt: Date.now() + 2 * 60_000 });
-    twitch.failValidations = 1;
+    twitch.validateMs = 60_000;
     void internal.freshSession();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(twitch.refreshMs + 1);
     expect(internal.session).toMatchObject({ accessToken: "access-2", refreshToken: "refresh-2", login: "me", userId: "42" });
     expect(stored?.refreshToken).toBe("refresh-2");
+  });
+
+  it("takes a changed name from the hourly check", async () => {
+    logIn({ ...twitch.login(), login: "old_name" });
+    void internal.validateHourly();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(internal.session?.login).toBe("me");
+    expect(useChat.getState().auth).toMatchObject({ status: "logged_in", login: "me", remembered: true });
+  });
+
+  it.each([
+    ["succeeds", "refresh-1"],
+    ["is refused", "spent"],
+  ])("a new login stays when the renewal of the old one %s while it's being saved", async (_, refreshToken) => {
+    logIn({ ...twitch.login(), refreshToken, expiresAt: Date.now() + 2 * 60_000 });
+    void internal.freshSession();
+    await vi.advanceTimersByTimeAsync(twitch.refreshMs - 10);
+    storeMs = 20;
+    const next = { ...twitch.login(), login: "other", userId: "43" };
+    void chat.completeLogin(next);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(internal.session).toEqual(next);
+    expect(stored).toEqual(next);
+    expect(useChat.getState().auth).toMatchObject({ status: "logged_in", login: "other" });
+  });
+
+  it("logging out while the new login is being saved stays logged out", async () => {
+    storeMs = 20;
+    void chat.completeLogin(twitch.login());
+    await vi.advanceTimersByTimeAsync(10);
+    void chat.logout();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(internal.session).toBeNull();
+    expect(stored).toBeNull();
+    expect(useChat.getState().auth.status).toBe("anonymous");
+  });
+
+  it("logging out while a refused live check renews the login reconnects the chat once", async () => {
+    logIn(twitch.login());
+    void internal.onHelixPollUnauthorized();
+    await vi.advanceTimersByTimeAsync(10);
+    void chat.logout();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(vi.mocked(internal.read.restart).mock.calls).toEqual([["Switching to anonymous reading"]]);
   });
 
   it("a refused renewal of the old login doesn't log out the new one", async () => {
