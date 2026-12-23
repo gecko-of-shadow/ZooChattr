@@ -212,6 +212,8 @@ class ChatController {
   private gaps = new Map<string, number>();
   private gapTimer: ReturnType<typeof setTimeout> | null = null;
   private gapsAskedAt = 0;
+  /** Channels whose gap got no answer once. The second time, the chat says that lines are missing. */
+  private gapsFailed = new Set<string>();
   /** Whether there was a read token for your history server when it was last needed. */
   private hasHistoryToken = false;
   private booted = false;
@@ -1107,6 +1109,15 @@ class ChatController {
     return true;
   }
 
+  /** A fill brought Twitch's copy of this message. */
+  private forgetPending(id: string): void {
+    this.pendingSends = this.pendingSends.filter((pending) => {
+      if (pending.id === id) clearTimeout(pending.timer);
+      return pending.id !== id;
+    });
+    forgetNotSent(id);
+  }
+
   private expirePending(id: string): void {
     const index = this.pendingSends.findIndex((p) => p.id === id);
     if (index < 0) return;
@@ -1344,6 +1355,7 @@ class ChatController {
     this.chatterLists.delete(name);
     this.seenIds.delete(name);
     this.gaps.delete(name);
+    this.gapsFailed.delete(name);
     clearReplyTarget(name);
     set((s) => {
       const channels = { ...s.channels };
@@ -1491,6 +1503,11 @@ class ChatController {
     if (mode !== "focused" || !focused) return;
     this.markRead(focused, null);
     this.updateSettings({ focused: null });
+  }
+
+  private onScreen(channel: string): boolean {
+    const { mode, focused, gridChannels } = get().settings;
+    return this.windowSeen && channelOnScreen(mode, focused, gridChannels, channel);
   }
 
   /**
@@ -1954,6 +1971,7 @@ class ChatController {
    */
   private noteGaps(): void {
     this.flush();
+    this.gapsFailed.clear();
     for (const { login, messages } of Object.values(get().channels)) {
       if (!this.gaps.has(login)) this.gaps.set(login, newestTwitchTime(messages) ?? this.twitchTime);
     }
@@ -1978,8 +1996,16 @@ class ChatController {
     this.gapsAskedAt = Date.now();
     const fills = await this.fetchServerHistory([...gaps.keys()], gaps);
     for (const { channel, result } of fills) {
-      // No answer: this part is asked for again after the next drop.
-      if (!result && get().channels[channel]) this.gaps.set(channel, gaps.get(channel) ?? 0);
+      if (result) this.gapsFailed.delete(channel);
+      if (result || !get().channels[channel]) continue;
+      // No answer: this part is asked for once more in a minute, and then only after the next drop.
+      this.gaps.set(channel, gaps.get(channel) ?? 0);
+      if (this.gapsFailed.has(channel)) {
+        this.enqueue(systemMessage(channel, "Couldn't fill in what was said while ZooChattr was offline.", "warn"));
+      } else {
+        this.gapsFailed.add(channel);
+        this.armGapFill();
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, GAP_SETTLE_MS));
     // One channel at a time: after a long gap nine busy ones together would hold up the window for over a second.
@@ -2067,14 +2093,28 @@ class ChatController {
     // A line still in the 80ms paint queue counts as already here.
     this.flush();
     let changed = false;
+    const confirmed: string[] = [];
     this.patchChannel(channel, (view) => {
       const note = (fresh: readonly ChatMessage[]) => fillNote(channel, fresh, truncated, source);
       const merged = mergeServerMessages(view.messages, incoming, channel, note, gap !== undefined);
       changed = merged.messages !== view.messages;
-      for (const message of [...merged.echoed, ...merged.added]) this.rememberId(channel, message);
-      return changed ? { ...view, messages: this.capMessages(merged.messages) } : view;
+      for (const message of [...merged.echoed.values(), ...merged.added]) this.rememberId(channel, message);
+      if (!changed) return view;
+      let { readMarker, unread, mentions } = view;
+      for (const [local, echo] of merged.echoed) {
+        // Twitch did get it: nothing waits for its confirmation any more. A divider under it stays.
+        confirmed.push(local.id);
+        if (readMarker === local.id) readMarker = echo.id;
+      }
+      if (gap !== undefined && !this.onScreen(channel)) {
+        const others = merged.added.filter((message) => !message.self);
+        unread += others.length;
+        mentions += others.filter((message) => message.mention).length;
+      }
+      return { ...view, messages: this.capMessages(merged.messages), readMarker, unread, mentions };
     });
     if (!changed) return;
+    for (const id of confirmed) this.forgetPending(id);
     // Write them now, before live lines pile up behind them, rather than at the next 30s flush.
     this.historyUnsaved.delete(channel);
     void this.appendUnsaved(channel);
@@ -2288,6 +2328,12 @@ class ChatController {
     }
   }
 
+  /** Twitch refused `session`. When the login was renewed meanwhile, that says nothing about the new one: ask again. */
+  private helixRefused(session: Session, again: () => void): void {
+    if (this.session && this.session.accessToken !== session.accessToken) again();
+    else void this.recoverAuth();
+  }
+
   private async loadGlobalBadges(): Promise<void> {
     const session = this.session;
     if (!session) return;
@@ -2295,7 +2341,7 @@ class ChatController {
       this.globalBadges = await fetchGlobalBadges(session);
       set((s) => ({ badgeVersion: s.badgeVersion + 1 }));
     } catch (err) {
-      if (err instanceof HelixUnauthorizedError) void this.recoverAuth();
+      if (err instanceof HelixUnauthorizedError) this.helixRefused(session, () => void this.loadGlobalBadges());
     }
   }
 
@@ -2306,7 +2352,7 @@ class ChatController {
       this.channelBadges.set(channel, await fetchChannelBadges(session, roomId));
       set((s) => ({ badgeVersion: s.badgeVersion + 1 }));
     } catch (err) {
-      if (err instanceof HelixUnauthorizedError) void this.recoverAuth();
+      if (err instanceof HelixUnauthorizedError) this.helixRefused(session, () => void this.loadChannelBadges(channel, roomId));
     }
   }
 
@@ -2325,7 +2371,7 @@ class ChatController {
         }
       }
     } catch (err) {
-      if (err instanceof HelixUnauthorizedError) void this.recoverAuth();
+      if (err instanceof HelixUnauthorizedError) this.helixRefused(session, () => void this.loadProfiles(logins));
     }
   }
 

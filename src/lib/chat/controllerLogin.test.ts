@@ -615,6 +615,17 @@ describe("starting with a saved login", () => {
     expect(useChat.getState().badgeVersion).toBe(badges + 2);
   });
 
+  it("doesn't blame the renewed login for a late refusal of the old one", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    // The start goes on without the renewal after 8 s, and asks for pictures with the old token just before it's there.
+    twitch.refreshMs = 8_050;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(useChat.getState().channels[CHANNEL].avatarUrl).toBe(`${CHANNEL}.png`);
+    expect(internal.refusedToken).not.toBe(internal.session?.accessToken);
+  });
+
   it("keeps a connection that still works when the login can't be renewed", async () => {
     await startApp(twitch.login());
     twitch.down = () => true;
@@ -730,9 +741,9 @@ describe("starting with a saved login", () => {
     ["the token is about to run out", TOKEN_LIFE - 3 * 60_000, false],
     ["the token is about to run out and Twitch refuses it already", TOKEN_LIFE - 3 * 60_000, true],
   ])("is back within ten seconds after a break with a slow renewal: %s", async (_, after, refused) => {
-    // In the tray, where the live check doesn't renew the login ahead of time.
-    vi.stubGlobal("document", { hasFocus: () => false, addEventListener: () => undefined, hidden: true });
     await startApp(twitch.login());
+    // As after a sleep: the live check had no chance to renew the login ahead of time.
+    clearInterval((chat as unknown as { liveTimer: ReturnType<typeof setInterval> }).liveTimer);
     await vi.advanceTimersByTimeAsync(after);
     twitch.refreshMs = 40_000;
     if (refused) twitch.expire();

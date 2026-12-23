@@ -18,6 +18,7 @@ const LATENCY = 50;
 
 const LOST = "Lost the connection to Twitch chat (Connection lost (code 1006)). Reconnecting…";
 const BACK = "Reconnected.";
+const NOT_FILLED = "Couldn't fill in what was said while ZooChattr was offline.";
 const BACK_MISSED = "Reconnected. Anything said while ZooChattr was offline was missed.";
 
 const internal = chat as unknown as {
@@ -84,14 +85,19 @@ describe("chat missed while the connection was down", () => {
 
   const twitchNow = () => Date.now() + clockOff;
 
-  /** Someone says something. It arrives here only when the channel is joined on a connection that works. */
-  function say(text: string, { channel = "geckotown", login = "ada", delay = LATENCY } = {}): void {
+  /** A chat line as Twitch writes it. */
+  function line(text: string, channel: string, login: string): { channel: string; ts: number; line: string } {
     const ts = twitchNow();
     const tags = `id=m${heard.length + 1};display-name=${login};tmi-sent-ts=${ts};user-id=7`;
-    const line = `@${tags} :${login}!${login}@${login}.tmi.twitch.tv PRIVMSG #${channel} :${text}`;
-    heard.push({ channel, ts, line });
+    return { channel, ts, line: `@${tags} :${login}!${login}@${login}.tmi.twitch.tv PRIVMSG #${channel} :${text}` };
+  }
+
+  /** Someone says something. It arrives here only when the channel is joined on a connection that works. */
+  function say(text: string, { channel = "geckotown", login = "ada", delay = LATENCY } = {}): void {
+    const said = line(text, channel, login);
+    heard.push(said);
     const socket = sockets.at(-1);
-    if (online && socket?.joined.has(channel)) socket.deliver(line, delay);
+    if (online && socket?.joined.has(channel)) socket.deliver(said.line, delay);
   }
 
   /** Opens the channels, with history on and a history server of your own. Nothing is saved yet and nothing was said. */
@@ -343,7 +349,7 @@ describe("chat missed while the connection was down", () => {
     expect(aloud).not.toContain("a missed gecko");
   });
 
-  it("is asked for again after the next drop when a public service is down, without a warning", async () => {
+  it("is asked for once more after a minute, and then the chat says that it's missing", async () => {
     const warned = vi.spyOn(toast, "warning");
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await start({ historyServer: "", publicRecentMessages: true });
@@ -358,11 +364,13 @@ describe("chat missed while the connection was down", () => {
     expect(asked).toHaveLength(1);
     expect(rows()).toEqual(["before", LOST, BACK, "live 1"]);
 
-    serviceUp = true;
     await pass(5 * MINUTE);
+    expect(asked).toHaveLength(2);
+    expect(rows()).toEqual(["before", LOST, BACK, "live 1", NOT_FILLED]);
+    serviceUp = true;
     say("live 2");
     await pass(SECOND);
-    expect(asked).toHaveLength(1);
+    expect(asked).toHaveLength(2);
     await lose();
     say("missed 2");
     await comeBack();
@@ -374,12 +382,69 @@ describe("chat missed while the connection was down", () => {
       "Filled in 2 messages from recent-messages.",
       "missed 1",
       "live 1",
+      NOT_FILLED,
       "live 2",
       LOST,
       BACK,
       "missed 2",
     ]);
     expect(warned).not.toHaveBeenCalled();
+  });
+
+  it("is filled in a minute later when the first try fails", async () => {
+    await start();
+    say("before");
+    await pass(SECOND);
+    serviceUp = false;
+    await lose();
+    say("missed");
+    await comeBack();
+    say("live");
+    await pass(10 * SECOND);
+    serviceUp = true;
+    await pass(2 * MINUTE);
+    expect(rows()).toEqual(["before", LOST, BACK, "Filled in 1 message from your history server.", "missed", "live"]);
+  });
+
+  it("ends the wait for your own message, so nothing says that it wasn't sent", async () => {
+    const failed = vi.spyOn(toast, "error");
+    vi.stubGlobal("document", { hasFocus: () => true, hidden: false, querySelector: () => null });
+    await start();
+    say("before");
+    await pass(SECOND);
+    internal.session = { login: "me", userId: "1", clientId: "c", accessToken: "t", expiresAt: Date.now() + HOUR, scopes: [] };
+    // Twitch gets the message, but both connections drop before it can say so.
+    internal.write = { privmsg: (channel: string, text: string) => (heard.push(line(text, channel, "me")), true), retryNow: () => undefined };
+    expect(chat.send("geckotown", "hello all").ok).toBe(true);
+    chat.setWindowSeen(false);
+    await lose();
+    await comeBack();
+    await pass(20 * SECOND);
+    expect(failed).not.toHaveBeenCalled();
+    const mine = messages().filter((message) => message.text === "hello all");
+    expect(mine).toHaveLength(1);
+    expect(mine[0].pending).toBeUndefined();
+    // The divider stood under the local copy, which is gone.
+    expect(useChat.getState().channels.geckotown.readMarker).toBe(mine[0].id);
+    chat.setWindowSeen(true);
+    // And the same words from your phone are another message.
+    say("from my phone", { login: "me" });
+    await pass(SECOND);
+    expect(rows()).toContain("from my phone");
+  });
+
+  it("counts mentions in chats you can't see", async () => {
+    await start({ highlightWords: ["gecko"] });
+    say("before");
+    await pass(SECOND);
+    chat.setWindowSeen(false);
+    await lose();
+    say("a missed gecko");
+    say("missed too");
+    await comeBack();
+    await pass(10 * SECOND);
+    expect(useChat.getState().channels.geckotown).toMatchObject({ unread: 2, mentions: 1 });
+    chat.setWindowSeen(true);
   });
 
   it("gives one warning for all channels when your own history server is down", async () => {

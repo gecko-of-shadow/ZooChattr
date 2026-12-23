@@ -282,7 +282,7 @@ describe("mergeServerMessages", () => {
     expect(both.messages[2].text).toBe("Filled in 1 message from your history server.");
     expect(ids(both.messages).filter((_, index) => index !== 2)).toEqual(["a", "twitch-1", "b", "|", "live"]);
     expect(both.added.map((message) => message.id)).toEqual(["b"]);
-    expect(both.echoed).toEqual([echo]);
+    expect([...both.echoed.values()]).toEqual([echo]);
 
     // On its own it isn't missed chat: no note. One you sent in this session stays below the divider.
     const only = mergeServerMessages([row("a", T0), historyBoundary("geckotown"), sent], [echo], "geckotown", note);

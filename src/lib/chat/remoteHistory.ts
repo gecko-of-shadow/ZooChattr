@@ -269,21 +269,20 @@ export function mergeServerMessages(
   channel: string,
   note?: (added: readonly ChatMessage[]) => ChatMessage,
   midSession = false,
-): { messages: ChatMessage[]; added: ChatMessage[]; echoed: ChatMessage[] } {
+): { messages: ChatMessage[]; added: ChatMessage[]; echoed: Map<ChatMessage, ChatMessage> } {
   const known = new Set<string>();
   for (const message of messages) known.add(message.id);
   const sends = messages.filter(isLocalSend);
-  const echoes = new Map<ChatMessage, ChatMessage>();
+  const echoed = new Map<ChatMessage, ChatMessage>();
   const added: ChatMessage[] = [];
   for (const message of incoming) {
     if (message.channel !== channel || known.has(message.id)) continue;
     known.add(message.id);
-    const send = sends.find((local) => !echoes.has(local) && isEchoOf(message, local));
-    if (send) echoes.set(send, message);
+    const send = sends.find((local) => !echoed.has(local) && isEchoOf(message, local));
+    if (send) echoed.set(send, message);
     else added.push(message);
   }
-  const echoed = [...echoes.values()];
-  const here = echoed.length ? messages.map((message) => echoes.get(message) ?? message) : messages;
+  const here = echoed.size ? messages.map((message) => echoed.get(message) ?? message) : messages;
   if (!added.length) return { messages: here, added, echoed };
   added.sort((a, b) => a.ts - b.ts);
   const block = note ? [note(added), ...added] : added;
