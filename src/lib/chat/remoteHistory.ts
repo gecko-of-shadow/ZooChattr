@@ -1,5 +1,5 @@
 import { config } from "@/lib/config";
-import { historyBoundary, isHistoryBoundary } from "@/lib/chat/history";
+import { historyBoundary, isEchoOf, isHistoryBoundary, isLocalSend } from "@/lib/chat/history";
 import { parseIrcLine } from "@/lib/irc/parser";
 import { privmsgToChat, systemMessage } from "@/lib/twitch/messages";
 import type { ChatMessage } from "@/lib/twitch/types";
@@ -252,27 +252,34 @@ function mergeByTime(a: readonly ChatMessage[], b: readonly ChatMessage[]): Chat
 
 /**
  * Puts the server's lines into a channel's list without doubles. A line already there (saved or live) wins,
- * so a delete ZooChattr saw is kept. New lines go above the "Earlier session" divider in time order, after
- * the optional note. Returns the same array when nothing is new.
+ * so a delete ZooChattr saw is kept. Only a message you sent that Twitch never sent back gives its place to the
+ * server's copy (`echoed`: you saw it, so it isn't counted as missed). New lines go above the "Earlier session"
+ * divider in time order, after the optional note. Returns the same array when nothing is new.
  */
 export function mergeServerMessages(
   messages: ChatMessage[],
   incoming: readonly ChatMessage[],
   channel: string,
   note?: (added: readonly ChatMessage[]) => ChatMessage,
-): { messages: ChatMessage[]; added: ChatMessage[] } {
+): { messages: ChatMessage[]; added: ChatMessage[]; echoed: ChatMessage[] } {
   const known = new Set<string>();
   for (const message of messages) known.add(message.id);
+  const sends = messages.filter(isLocalSend);
+  const echoes = new Map<ChatMessage, ChatMessage>();
   const added: ChatMessage[] = [];
   for (const message of incoming) {
     if (message.channel !== channel || known.has(message.id)) continue;
     known.add(message.id);
-    added.push(message);
+    const send = sends.find((local) => !echoes.has(local) && isEchoOf(message, local));
+    if (send) echoes.set(send, message);
+    else added.push(message);
   }
-  if (!added.length) return { messages, added };
+  const echoed = [...echoes.values()];
+  const here = echoed.length ? messages.map((message) => echoes.get(message) ?? message) : messages;
+  if (!added.length) return { messages: here, added, echoed };
   added.sort((a, b) => a.ts - b.ts);
   const block = note ? [note(added), ...added] : added;
-  const divider = messages.findIndex(isHistoryBoundary);
-  if (divider < 0) return { messages: [...block, historyBoundary(channel), ...messages], added };
-  return { messages: [...mergeByTime(messages.slice(0, divider), block), ...messages.slice(divider)], added };
+  const divider = here.findIndex(isHistoryBoundary);
+  if (divider < 0) return { messages: [...block, historyBoundary(channel), ...here], added, echoed };
+  return { messages: [...mergeByTime(here.slice(0, divider), block), ...here.slice(divider)], added, echoed };
 }

@@ -129,6 +129,38 @@ describe("chat history (48h)", () => {
   });
 });
 
+describe("your own message saved twice", () => {
+  const now = 1_700_000_000_000;
+  /** As ZooChattr showed it while sending, and as Twitch sent it back. */
+  const sent = (over: Partial<ChatMessage> = {}) => base({ id: "send-1", login: "me", self: true, text: "good morning", ts: now - 5_000, ...over });
+  const echo = (over: Partial<ChatMessage> = {}) => base({ id: "twitch-1", login: "me", self: true, text: "good morning", ts: now - 4_800, ...over });
+  const loaded = (...rows: ChatMessage[]) => sanitizeHistory(rows, now).map((m) => m.id);
+
+  it("is loaded once, as Twitch sent it", () => {
+    expect(loaded(sent(), echo())).toEqual(["twitch-1"]);
+    // The two clocks can disagree either way, and other lines can lie between.
+    expect(loaded(base({ id: "a", ts: now - 9_000 }), sent({ ts: now - 1_000 }), echo({ ts: now - 60_000 }))).toEqual(["twitch-1", "a"]);
+    expect(loaded(sent({ kind: "action", text: "waves" }), echo({ kind: "action", text: "waves" }))).toEqual(["twitch-1"]);
+  });
+
+  it("is loaded once when it's a reply, which Twitch starts with the name", () => {
+    const reply = { login: "ada", displayName: "Ada", text: "yo there" };
+    expect(loaded(sent({ reply }), echo({ reply, text: "@Ada good morning" }))).toEqual(["twitch-1"]);
+    // Not a reply: a name in front makes it another message.
+    expect(loaded(sent(), echo({ text: "@Ada good morning" }))).toEqual(["send-1", "twitch-1"]);
+  });
+
+  it("stays when Twitch's copy isn't there", () => {
+    expect(loaded(sent())).toEqual(["send-1"]);
+    expect(loaded(sent(), sent({ id: "send-2", ts: now - 4_000 }))).toEqual(["send-1", "send-2"]);
+    expect(loaded(sent(), echo({ text: "good evening" }))).toEqual(["send-1", "twitch-1"]);
+    expect(loaded(sent(), echo({ login: "ada", self: undefined }))).toEqual(["send-1", "twitch-1"]);
+    expect(loaded(sent(), echo({ kind: "action" }))).toEqual(["send-1", "twitch-1"]);
+    // The same words again, minutes later.
+    expect(loaded(sent({ ts: now - 200_000 }), echo())).toEqual(["send-1", "twitch-1"]);
+  });
+});
+
 describe("saved lines with an impossible time", () => {
   const now = 1_700_000_000_000;
 

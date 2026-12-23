@@ -33,6 +33,30 @@ export function historyBoundary(channel: string): ChatMessage {
   };
 }
 
+/** The row ZooChattr shows for a message you send, until Twitch sends it back with its real id. */
+export function isLocalSend(message: ChatMessage): boolean {
+  return message.id.startsWith("send-");
+}
+
+/** The local row has the PC clock's time and the other one Twitch's, so they can lie this far apart. */
+const ECHO_WINDOW_MS = 2 * 60_000;
+
+/** Whether `echo`, a line from Twitch, is the message you sent as `local`. */
+export function isEchoOf(echo: ChatMessage, local: ChatMessage): boolean {
+  if (echo.login !== local.login || echo.kind !== local.kind || Math.abs(echo.ts - local.ts) > ECHO_WINDOW_MS) return false;
+  // Twitch puts "@Name " in front of a reply.
+  return echo.text === local.text || (!!echo.reply && echo.text.replace(/^@\S+ /, "") === local.text);
+}
+
+/** A save between Twitch's confirmation and its echo leaves both rows in the log. Only Twitch's is kept. */
+function dropEchoedSends(messages: ChatMessage[]): ChatMessage[] {
+  const sends = messages.filter(isLocalSend);
+  if (!sends.length) return messages;
+  const logins = new Set(sends.map((send) => send.login));
+  const own = messages.filter((message) => logins.has(message.login) && !isLocalSend(message));
+  return messages.filter((message) => !isLocalSend(message) || !own.some((echo) => isEchoOf(echo, message)));
+}
+
 function cleanString(value: unknown, max = 2_000): string | undefined {
   if (typeof value !== "string") return undefined;
   return value.slice(0, max);
@@ -117,7 +141,7 @@ export function sanitizeHistory(raw: unknown, now = Date.now()): ChatMessage[] {
   // Lines the history server fills in can be appended after newer live ones. Sort is stable, so ties keep file order.
   if (out.some((message, index) => index > 0 && message.ts < out[index - 1].ts)) out.sort((a, b) => a.ts - b.ts);
   // A busy channel's file holds more than the cap. Keep the newest rows.
-  return trimByAgeAndCap(out, now);
+  return trimByAgeAndCap(dropEchoedSends(out), now);
 }
 
 /** Strip UI-only rows, drop anything older than 48h, then hard-cap. Same array when nothing changes. */

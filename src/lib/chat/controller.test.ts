@@ -1221,6 +1221,72 @@ describe("chat controller view and history", () => {
     internal.session = null;
   });
 
+  describe("your own message, saved before Twitch sent it back", () => {
+    const internal = chat as unknown as ServerInternals & {
+      session: unknown;
+      write: unknown;
+      onReadMessage: (message: IrcMessage | null) => void;
+      onWriteMessage: (message: IrcMessage | null) => void;
+    };
+    const ownLine = (id: string, text: string) =>
+      `@id=${id};display-name=Me;tmi-sent-ts=${Date.now()};user-id=1 :me!me@me.tmi.twitch.tv PRIVMSG #geckotown :${text}`;
+    const shown = () => useChat.getState().channels.geckotown.messages;
+
+    beforeEach(async () => {
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+      internal.session = { login: "me", userId: "1", clientId: "c", accessToken: "t", expiresAt: 1, scopes: [] };
+      internal.write = { privmsg: () => true };
+      expect(chat.send("geckotown", "good morning").ok).toBe(true);
+      // Twitch confirms it on the sending connection, then the 30 s save runs.
+      internal.onWriteMessage(parseIrcLine("@mod=0 :tmi.twitch.tv USERSTATE #geckotown"));
+      await chat.flushSavedHistory();
+      expect(parseLog(memory.get(HISTORY_KEY)).map((message) => message.text)).toEqual(["good morning"]);
+    });
+
+    afterEach(() => {
+      internal.session = null;
+      internal.write = null;
+    });
+
+    /** Quits (the last save), then starts again with what is in the log. */
+    async function restart(): Promise<void> {
+      await chat.flushSavedHistory();
+      resetHistoryBookkeeping();
+      useChat.setState({ channels: { geckotown: newChannelView("geckotown") } });
+      await internal.restoreHistory(["geckotown"]);
+    }
+
+    it("is there once after a restart", async () => {
+      internal.onReadMessage(parseIrcLine(ownLine("twitch-1", "good morning")));
+      expect(shown().map((message) => message.id)).toEqual(["twitch-1"]);
+      await restart();
+      expect(shown().filter((message) => message.text === "good morning").map((message) => message.id)).toEqual(["twitch-1"]);
+    });
+
+    it("is there once when it never came back but the history server has it", async () => {
+      await restart();
+      useHistoryServer();
+      vi.stubGlobal("fetch", async () =>
+        serverAnswer([ownLine("twitch-1", "good morning"), serverLine("gap-1", Date.now() + 1_000, "said while closed")]),
+      );
+      internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+      expect(shown().map((message) => message.text)).toEqual([
+        "good morning",
+        "Filled in 1 message from your history server.",
+        "said while closed",
+        "Earlier session — new messages appear below",
+      ]);
+      expect(shown()[0].id).toBe("twitch-1");
+
+      // Saved with Twitch's id too, and known by it: a late echo doesn't show it again.
+      const debug = vi.spyOn(console, "debug").mockImplementation(() => undefined);
+      internal.onReadMessage(parseIrcLine(ownLine("twitch-1", "good morning")));
+      expect(debug).toHaveBeenCalled();
+      await restart();
+      expect(shown().filter((message) => message.text === "good morning").map((message) => message.id)).toEqual(["twitch-1"]);
+    });
+  });
+
   it("shows a live PRIVMSG once when Twitch delivers it twice", async () => {
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"] });
     const internal = chat as unknown as { onReadMessage: (message: IrcMessage) => void };

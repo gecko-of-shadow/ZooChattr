@@ -1856,14 +1856,14 @@ class ChatController {
     if (!incoming.length) return;
     // A line still in the 80ms paint queue counts as already here.
     this.flush();
-    let added = 0;
+    let changed = false;
     this.patchChannel(channel, (view) => {
       const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, result.truncated, source));
-      added = merged.added.length;
-      for (const message of merged.added) this.rememberId(channel, message);
-      return added ? { ...view, messages: this.capMessages(merged.messages) } : view;
+      changed = merged.messages !== view.messages;
+      for (const message of [...merged.echoed, ...merged.added]) this.rememberId(channel, message);
+      return changed ? { ...view, messages: this.capMessages(merged.messages) } : view;
     });
-    if (!added) return;
+    if (!changed) return;
     // Write them now, before live lines pile up behind them, rather than at the next 30s flush.
     this.historyUnsaved.delete(channel);
     void this.appendUnsaved(channel);

@@ -272,6 +272,35 @@ describe("mergeServerMessages", () => {
     expect(result.added).toEqual([]);
   });
 
+  it("puts Twitch's copy where your own message already was, and doesn't count it as filled in", () => {
+    const sent = row("send-1", T0 + 2_000, { login: "me", self: true, text: "good morning" });
+    const echo = row("twitch-1", T0 + 2_200, { login: "me", text: "good morning" });
+    const messages = [row("a", T0), sent, historyBoundary("geckotown"), row("live", T0 + 9_000)];
+    const note = (added: readonly ChatMessage[]) => fillNote("geckotown", added, false);
+
+    const both = mergeServerMessages(messages, [row("a", T0), echo, row("b", T0 + 3_000)], "geckotown", note);
+    expect(both.messages[2].text).toBe("Filled in 1 message from your history server.");
+    expect(ids(both.messages).filter((_, index) => index !== 2)).toEqual(["a", "twitch-1", "b", "|", "live"]);
+    expect(both.added.map((message) => message.id)).toEqual(["b"]);
+    expect(both.echoed).toEqual([echo]);
+
+    // On its own it isn't missed chat: no note. One you sent in this session stays below the divider.
+    const only = mergeServerMessages([row("a", T0), historyBoundary("geckotown"), sent], [echo], "geckotown", note);
+    expect(ids(only.messages)).toEqual(["a", "|", "twitch-1"]);
+    expect(only.added).toEqual([]);
+  });
+
+  it("pairs each of your messages with one of Twitch's, even when they say the same", () => {
+    const own = (id: string, ts: number) => row(id, ts, { login: "me", text: "!so" });
+    const result = mergeServerMessages(
+      [own("send-1", T0), own("send-2", T0 + 40_000), historyBoundary("geckotown")],
+      [own("t1", T0 + 100), own("t2", T0 + 40_100), own("t3", T0 + 80_000)],
+      "geckotown",
+    );
+    expect(ids(result.messages)).toEqual(["t1", "t2", "t3", "|"]);
+    expect(result.added.map((message) => message.id)).toEqual(["t3"]);
+  });
+
   it("says when the oldest part of a long gap is still missing", () => {
     expect(fillNote("geckotown", [row("a", T0), row("b", T0 + 1)], true).text).toBe(
       "Filled in the newest 2 messages from your history server. Older ones from that gap are still missing.",
