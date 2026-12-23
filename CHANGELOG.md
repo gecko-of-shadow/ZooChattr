@@ -2,6 +2,28 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [Unreleased]
+
+### Added
+
+- When someone mentions you in a chat that isn't on screen, a small @ count appears in the bottom bar. Click it to open that chat.
+- Text to speech has a monthly limit, 1,000,000 characters unless you change it (the amount Google gives for free). At the limit it turns itself off and says why. Settings shows what you used this month, counted from this update on.
+
+### Fixed
+
+- Chat you missed while the connection was down is filled in when ZooChattr reconnects. If that fails, the chat says so.
+- Mentions in chats on the grid are counted while ZooChattr is in the tray or minimized, and "New since you left" shows where you stopped reading.
+- Sending a message while you're scrolled up takes you back to live chat. If a message isn't sent while you can't see it, a notice says which chat and why.
+- Saved chat: a PC clock set far ahead no longer deletes it, chat you cleared stays cleared, leaving a channel keeps its last 30 seconds, and your own messages no longer show twice after a restart.
+- Login: chat stays readable when Twitch's login service is down. A slow answer from Twitch, or quitting while the login is being renewed, is much less likely to log you out. A click beside the login box no longer cancels a login that is under way.
+- Your own messages no longer show twice after you rename your Twitch account.
+- Text to speech no longer reads messages a moderator removed, and sends no chat to Google at volume 0.
+- Restoring an older backup no longer resets settings the backup doesn't have, such as your text-to-speech voices.
+- If the monitor ZooChattr was on is gone, the window opens on your main monitor. The window also no longer grows a little at every start.
+- Settings works in narrow windows, and searching it for "recent-messages" shows that setting instead of an empty page.
+- Your dictionary, highlight words and blocked emotes keep up to 5,000 words each. Before, everything past 200 vanished at the next start.
+- When Windows blocks the installation of an update, ZooChattr stays open and says so. A power cut right after an update can no longer damage the new version. Both help from the first update after this one.
+
 ## [0.7.13] - 2026-12-23
 
 ### Fixed
@@ -168,6 +190,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - The unused `next-themes` dependency.
 - `export` on helpers that were only used in their own file (spell ranking data, grid-slot sanitizers, color hashing, history boundary prefix, fuzzy score and similar).
 
+[Unreleased]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.13...HEAD
 [0.7.13]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.12...v0.7.13
 [0.7.12]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.11...v0.7.12
 [0.7.11]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.10...v0.7.11
