@@ -23,6 +23,9 @@ fs.mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: chromePath, headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+// Twitch's own pictures (emotes, badges) come from its image server. The run answers for it, so it needs no internet.
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+await context.route("https://static-cdn.jtvnw.net/**", (route) => route.fulfill({ contentType: "image/png", body: pixel }));
 const page = await context.newPage();
 // Fail a broken step in seconds, not Playwright's default 30 s per click.
 page.setDefaultTimeout(10_000);
