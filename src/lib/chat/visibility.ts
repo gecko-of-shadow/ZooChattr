@@ -15,6 +15,25 @@ export function channelOnScreen(
   return focused === channel;
 }
 
+/** Mentions in the chats that aren't on screen, and which of those has the most. Null when there are none. */
+export function mentionsElsewhere(
+  mode: ViewMode,
+  focused: string | null,
+  gridChannels: readonly string[],
+  channels: Readonly<Record<string, { mentions: number }>>,
+): { total: number; chats: number; top: string } | null {
+  let total = 0;
+  let chats = 0;
+  let top = "";
+  for (const [name, { mentions }] of Object.entries(channels)) {
+    if (mentions === 0 || channelOnScreen(mode, focused, gridChannels, name)) continue;
+    total += mentions;
+    chats++;
+    if (!top || mentions > channels[top].mentions) top = name;
+  }
+  return chats > 0 ? { total, chats, top } : null;
+}
+
 /**
  * Opening a channel from the grid drops the "new since you left" divider only
  * when that channel was already on the grid. An off-grid channel keeps the

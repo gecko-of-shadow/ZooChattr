@@ -667,7 +667,27 @@ await step("mention sound chimes once per cooldown for any open chat", async () 
   await page.locator('.chat-row[data-mention="true"]', { hasText: "nice take" }).waitFor({ timeout: 8_000 });
   await page.waitForFunction((n) => window.__zoochattrStats().mentionChimes > n, held, { timeout: 8_000 });
 });
-await mockPost("/__quiet/off"); // resume even if the step above failed
+
+await step("a mention in a chat that isn't on screen shows in the bottom bar; a click opens that chat alone", async () => {
+  await openAlone("geckotown");
+  const barHeight = async () => (await page.getByTestId("bottom-bar").boundingBox()).height;
+  const count = page.getByTestId("mentions-elsewhere");
+  await openAlone("lizardlounge"); // reads the mentions of the step above
+  await openAlone("geckotown");
+  if (await count.count()) throw new Error(`a count without a mention: ${await count.getAttribute("aria-label")}`);
+  const before = await barHeight();
+  await mockPost("/__say?channel=lizardlounge&text=" + encodeURIComponent("@geckotester over here"));
+  await count.waitFor({ timeout: 5_000 });
+  const name = await count.getAttribute("aria-label");
+  if (name !== "1 mention in #lizardlounge") throw new Error(`the count is called "${name}"`);
+  if ((await barHeight()) !== before) throw new Error(`the bar went from ${before} to ${await barHeight()} px`);
+  await shot("05f-mention-elsewhere");
+  await count.click();
+  await page.locator('[data-single-header="lizardlounge"]').waitFor({ timeout: 3_000 });
+  await count.waitFor({ state: "detached", timeout: 3_000 });
+  await openAlone("geckotown");
+});
+await mockPost("/__quiet/off"); // resume even if a step above failed
 
 await step("text size, emote size and sources apply straight away", async () => {
   await openSettings("Appearance");

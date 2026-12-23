@@ -14,7 +14,7 @@ import { closePicker, useUi, type PaneTarget } from "@/store/ui";
 import { ChannelAvatar } from "./ChannelAvatar";
 import { ChannelMenuPopup } from "./ChannelMenu";
 
-function countLabel(n: number): string {
+export function countLabel(n: number): string {
   return n > 99 ? "99+" : String(n);
 }
 
