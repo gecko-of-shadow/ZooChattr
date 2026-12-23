@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_TTS_SETTINGS, type TtsSettings } from "@/lib/tts/settings";
 import {
   DEFAULT_SETTINGS,
   NOT_SAVED_NOTE,
@@ -10,10 +11,13 @@ import {
   isFeatureOn,
   makeBackup,
   parseWordList,
-  readBackup,
+  readBackup as readBackupOver,
   restoreSummary,
   sanitizeSettings,
+  type Settings,
 } from "./settings";
+
+const readBackup = (text: string, current = DEFAULT_SETTINGS) => readBackupOver(text, current);
 
 describe("sanitizeSettings", () => {
   it("starts from defaults when nothing is saved", () => {
@@ -88,6 +92,17 @@ describe("sanitizeSettings", () => {
       expect(sanitizeSettings(fresh).rememberChatHistory).toBe(true);
     }
     expect(sanitizeSettings({ rememberChatHistory: false }).rememberChatHistory).toBe(false);
+  });
+
+  it("keeps when chat was last cleared, and takes anything but a real time for never", () => {
+    expect(DEFAULT_SETTINGS.historyClearedAt).toBe(0);
+    const at = Date.UTC(2026, 11, 22);
+    const saved = sanitizeSettings({ historyClearedAt: at });
+    expect(saved.historyClearedAt).toBe(at);
+    expect(readBackup(JSON.stringify(makeBackup(saved)))?.historyClearedAt).toBe(at);
+    for (const junk of [undefined, null, "yesterday", String(at), -1, Number.NaN, 1e18]) {
+      expect(sanitizeSettings({ historyClearedAt: junk }).historyClearedAt).toBe(0);
+    }
   });
 
   it("never changes Start with Windows or Close to tray that a user already saved", () => {
@@ -231,6 +246,16 @@ describe("word lists", () => {
   it("splits on lines, commas and spaces", () => {
     expect(parseWordList("gecko\nlizard, newt  frog\n\n")).toEqual(["gecko", "lizard", "newt", "frog"]);
   });
+
+  it("the dictionary, highlight words and blocked emotes are all there after a restart", () => {
+    const words = Array.from({ length: 1000 }, (_, i) => `word${i}`);
+    const saved = JSON.parse(JSON.stringify({ spellDictionary: words, highlightWords: words, blockedEmotes: words }));
+    const loaded = sanitizeSettings(saved);
+    expect(loaded.spellDictionary).toEqual(words);
+    expect(loaded.highlightWords).toEqual(words);
+    expect(loaded.blockedEmotes).toEqual(words);
+    expect(parseWordList(words.join("\n"))).toEqual(words);
+  });
 });
 
 describe("focusOnGrid (the focused pane)", () => {
@@ -332,6 +357,89 @@ describe("backups", () => {
   it("restores a 0.5.0 backup that has no Auto theme keys", () => {
     const old = JSON.stringify({ zoochattr: 1, savedAt: "2026-10-26T00:00:00Z", settings: { channels: ["xqc"], skin: "tritanopia" } });
     expect(readBackup(old)).toMatchObject({ skin: "tritanopia", autoLightSkin: "light", autoDarkSkin: "crested" });
+  });
+
+  describe("from an older version", () => {
+    const flipped = (settings: object) =>
+      Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, typeof value === "boolean" ? !value : value]));
+    /** The settings in use, each one changed from its default. */
+    const mine = sanitizeSettings({
+      ...flipped(DEFAULT_SETTINGS),
+      channels: ["geckotown", "den"],
+      gridSlots: 2,
+      skin: "dark",
+      autoLightSkin: "eyecomfort-light",
+      autoDarkSkin: "dark",
+      textSize: 20,
+      historyServer: "https://logs.example.com",
+      clientId: "my-client",
+      emoteProviders: { "7tv": false, bttv: true, ffz: false },
+      emoteSize: 2,
+      emoteAnimation: "never",
+      blockedEmotes: ["LUL"],
+      favoriteEmotes: ["Kappa"],
+      pickerFolded: ["bttv"],
+      pickerTab: "7tv",
+      recentEmotes: ["PogChamp"],
+      highlightWords: ["gecko"],
+      mentionSoundCooldown: 30,
+      spellDictionary: ["recieve"],
+      channelOverrides: { den: ["highlightWords"] },
+      tts: {
+        ...flipped(DEFAULT_TTS_SETTINGS),
+        channels: ["den"],
+        voiceMode: "single",
+        voice: "Kore",
+        rate: 1.5,
+        volume: 0.4,
+        maxChars: 120,
+        queueMode: "latest",
+        ignoredUsers: ["noisy"],
+        chatterVoices: [{ login: "tokaytom", voice: "Puck" }],
+        monthlyLimit: 250_000,
+      },
+    });
+    /** Restores a backup that holds `saved`, over the settings in use. */
+    const restore = (saved: object, current = mine) => readBackup(JSON.stringify({ zoochattr: 1, settings: saved }), current)!;
+    const without = (settings: object, key: string) => Object.fromEntries(Object.entries(settings).filter(([k]) => k !== key));
+    const changed = <T extends object>(now: T, before: T) =>
+      (Object.keys(now) as (keyof T & string)[]).filter((key) => JSON.stringify(now[key]) !== JSON.stringify(before[key]));
+
+    it("a setting it doesn't have keeps its present value, the others come from the backup", () => {
+      const view = ["channels", "gridChannels", "gridParked", "focused", "mode"];
+      const preferences = changed<Settings>(mine, DEFAULT_SETTINGS).filter((key) => !view.includes(key));
+      expect(preferences.length).toBeGreaterThan(35);
+      for (const key of preferences) {
+        expect(restore(without(DEFAULT_SETTINGS, key)), key).toEqual({ ...DEFAULT_SETTINGS, [key]: mine[key] });
+      }
+    });
+
+    it("the same inside text to speech", () => {
+      const preferences = changed<TtsSettings>(mine.tts, DEFAULT_TTS_SETTINGS);
+      expect(preferences).toEqual(Object.keys(DEFAULT_TTS_SETTINGS));
+      for (const key of preferences) {
+        const older = { ...DEFAULT_SETTINGS, tts: without(DEFAULT_TTS_SETTINGS, key) };
+        expect(restore(older).tts, key).toEqual({ ...DEFAULT_TTS_SETTINGS, [key]: mine.tts[key] });
+      }
+      for (const junk of [null, "x", [1]]) expect(restore({ ...DEFAULT_SETTINGS, tts: junk }).tts).toEqual(mine.tts);
+    });
+
+    it("the old names in it still count, over the settings in use", () => {
+      expect(restore({ zebra: true, fontSize: "lg" }).textSize).toBe(15.5);
+      expect(restore({ zebra: true, skin: "leopard" }).skin).toBe("crested");
+      // Before "historyServerOff" there was only the address, and an empty or bad one meant off.
+      const on = { ...mine, historyServerOff: false };
+      expect(restore({ zebra: true, historyServer: "" }, on)).toMatchObject({ historyServer: "", historyServerOff: true });
+      expect(mine.historyServerOff).toBe(true);
+      expect(restore({ zebra: true, historyServer: "https://old.example.com/" })).toMatchObject({
+        historyServer: "https://old.example.com",
+        historyServerOff: false,
+      });
+    });
+
+    it("an old text size that means nothing changes nothing", () => {
+      expect(restore({ zebra: true, fontSize: "huge" }).textSize).toBe(20);
+    });
   });
 
   it("the restore message stays as it was when chat history wasn't touched", () => {

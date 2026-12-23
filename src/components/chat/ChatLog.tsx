@@ -44,7 +44,7 @@ interface ChatLogProps {
   messages: ChatMessage[];
   /** Channel these messages belong to (used for per-channel feature overrides). */
   channel: string;
-  /** Changing this resets scroll position (switching channel or view). */
+  /** Changing this goes back to live chat (switching channel or view, or sending a message). */
   viewKey: string;
   empty?: ReactNode;
   /** Draws a "new since you left" divider after this message id. */
@@ -304,12 +304,13 @@ export function ChatLog({
       {hover
         ? createPortal(
             <div
-              className="pointer-events-none fixed z-50 flex w-max max-w-56 flex-col items-center gap-1.5 rounded-xl border bg-popover/95 p-2.5 text-center shadow-xl backdrop-blur"
+              className="pointer-events-none fixed z-50 flex w-max max-w-56 flex-col items-center gap-1.5 rounded-xl border bg-popover p-2.5 text-center"
               style={{
                 left: Math.min(Math.max(hover.rect.left + hover.rect.width / 2, 120), window.innerWidth - 120),
                 top: hover.rect.top < 168 ? hover.rect.bottom + 8 : hover.rect.top - 8,
                 transform: hover.rect.top < 168 ? "translate(-50%, 0)" : "translate(-50%, -100%)",
               }}
+              data-testid="emote-card"
             >
               <img src={hover.src} alt="" className="max-h-24 max-w-48 object-contain" />
               <div className="text-sm font-semibold break-all">{hover.name}</div>

@@ -27,6 +27,15 @@ const HELPER_EXIT_TRIES: u32 = 120;
 /// One try a second. A virus scanner usually lets go of a fresh exe within a few seconds.
 #[cfg(windows)]
 const HELPER_PLACE_TRIES: u32 = 10;
+/// cmd usually ends within 0.2 seconds when it refuses a script, but it took a full second once on a busy PC.
+#[cfg(windows)]
+const HELPER_REFUSAL_LIMIT: Duration = Duration::from_secs(2);
+#[cfg(windows)]
+const HELPER_REFUSED: &str =
+    "Windows wouldn't run the update helper. Nothing was changed. Download the new version from Releases instead.";
+/// Written beside the exe. It deletes itself when it's done.
+#[cfg(windows)]
+const HELPER_FILE: &str = "zoochattr-update.cmd";
 /// GitHub gets this long to answer the update check, slow lines included.
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
 /// The zip may take long on a slow line, but it may not stand still for longer than this.
@@ -248,7 +257,7 @@ fn find_exe_in_zip(archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>) -> Result<usi
 }
 
 /// Downloads the portable zip and schedules a swap of the running exe, keeping ZooChattr-data.
-/// Returns after spawning the helper; the process should then exit. Blocking: call it off the window's thread.
+/// Returns once the helper is running; the process should then exit. Blocking: call it off the window's thread.
 pub fn apply_update(download_url: &str) -> Result<(), String> {
     if !crate::verify::updates_allowed() {
         return Err("Updates are off in verify mode. Nothing was downloaded.".into());
@@ -285,19 +294,29 @@ fn shell_single_quote(text: &str) -> String {
 }
 
 fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String> {
-    let dir = current_exe
-        .parent()
-        .ok_or_else(|| "Couldn't find this program's folder.".to_string())?;
     // Checked before any file is written: a refused update leaves everything as it was.
     let zip_bytes = download_checked_zip(download_url)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
-    let staging = std::env::temp_dir().join(format!("zoochattr-update-{stamp}"));
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging).map_err(|err| format!("Couldn't make a temp folder: {err}"))?;
+    install_zip(current_exe, zip_bytes, &std::env::temp_dir().join(format!("zoochattr-update-{stamp}")))
+}
 
+/// Unpacks the new exe in `staging`, a temp folder of its own, and starts the swap.
+fn install_zip(current_exe: &Path, zip_bytes: Vec<u8>, staging: &Path) -> Result<(), String> {
+    let _ = fs::remove_dir_all(staging);
+    fs::create_dir_all(staging).map_err(|err| format!("Couldn't make a temp folder: {err}"))?;
+    let done = unpack_and_start_helper(current_exe, zip_bytes, staging);
+    // Whether that worked or not: the folder holds a whole copy of the exe.
+    let _ = fs::remove_dir_all(staging);
+    done
+}
+
+fn unpack_and_start_helper(current_exe: &Path, zip_bytes: Vec<u8>, staging: &Path) -> Result<(), String> {
+    let dir = current_exe
+        .parent()
+        .ok_or_else(|| "Couldn't find this program's folder.".to_string())?;
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|err| format!("Couldn't open the zip: {err}"))?;
     let index = find_exe_in_zip(&mut archive)?;
     let mut file = archive.by_index(index).map_err(|err| err.to_string())?;
@@ -308,13 +327,13 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
     }
 
     let dest_new = dir.join(format!("{}.new", current_exe.file_name().unwrap().to_string_lossy()));
-    fs::copy(&new_exe, &dest_new).map_err(|err| format!("Couldn't place the new exe: {err}"))?;
+    place_new_exe(&new_exe, &dest_new)?;
 
     if cfg!(windows) {
         write_and_spawn_windows_helper(current_exe, &dest_new)?;
     } else {
         // The script must not live in `staging`: that folder is deleted as soon as `sh` starts.
-        let helper = std::env::temp_dir().join(format!("zoochattr-apply-{stamp}.sh"));
+        let helper = staging.with_extension("sh");
         let script = format!(
             "#!/bin/sh\nsleep 1\nmv -f {new} {current}\nchmod +x {current}\nexec {current} &\nrm -f {helper}\n",
             new = shell_single_quote(&dest_new.display().to_string()),
@@ -327,7 +346,14 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
             .spawn()
             .map_err(|err| format!("Couldn't start the update helper: {err}"))?;
     }
-    let _ = fs::remove_dir_all(&staging);
+    Ok(())
+}
+
+fn place_new_exe(from: &Path, to: &Path) -> Result<(), String> {
+    fs::copy(from, to).map_err(|err| format!("Couldn't place the new exe: {err}"))?;
+    // On disk before the swap, so a power cut right after it can't leave a ZooChattr.exe without its contents. An error
+    // here must not stop the update: only that protection is missing then.
+    let _ = fs::OpenOptions::new().write(true).open(to).and_then(|file| file.sync_all());
     Ok(())
 }
 
@@ -418,10 +444,43 @@ fn windows_helper_script(exit_tries: u32, place_tries: u32) -> String {
     )
 }
 
+/// Starts the helper and makes sure that it runs. If it doesn't, nothing half-done stays beside the exe.
 #[cfg(windows)]
 fn write_and_spawn_windows_helper(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
     let script = windows_helper_script(HELPER_EXIT_TRIES, HELPER_PLACE_TRIES);
-    start_windows_helper(current_exe, new_exe, &script).map(|_| ())
+    // The helper asks the same way: Windows lets nobody write to an exe that runs. `append` wouldn't tell, because Rust
+    // then asks for less, and Windows allows that.
+    let in_use = fs::OpenOptions::new().write(true).open(current_exe).is_err();
+    let started = start_windows_helper(current_exe, new_exe, &script).and_then(|mut helper| {
+        // An app that runs under another name, beside the ZooChattr.exe being replaced, has to close at once. The
+        // helper doesn't wait for it, and a new version that finds it still open quits again.
+        if !in_use {
+            return Ok(());
+        }
+        // cmd starts even when it then refuses to run the script. The app would close now and not come back. A helper
+        // that works can't have ended this soon, because it waits for the app to let go of its exe.
+        std::thread::sleep(HELPER_REFUSAL_LIMIT);
+        match helper.try_wait() {
+            Ok(Some(_)) => Err(HELPER_REFUSED.to_string()),
+            _ => Ok(()),
+        }
+    });
+    if started.is_err() {
+        let _ = fs::remove_file(current_exe.with_file_name(HELPER_FILE));
+        let _ = fs::remove_file(new_exe);
+    }
+    started
+}
+
+/// `path` without a leading `\\?\`: cmd can't run a script through such a path. The app has one when another program
+/// started it that way.
+#[cfg(windows)]
+fn plain_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else { return path.to_path_buf() };
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}").into();
+    }
+    text.strip_prefix(r"\\?\").unwrap_or(text).into()
 }
 
 #[cfg(windows)]
@@ -429,14 +488,14 @@ fn start_windows_helper(current_exe: &Path, new_exe: &Path, script: &str) -> Res
     use std::{os::windows::process::CommandExt, process::Stdio};
     /// The helper gets a console without a window.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let helper = current_exe.with_file_name("zoochattr-update.cmd");
+    let helper = current_exe.with_file_name(HELPER_FILE);
     fs::write(&helper, script).map_err(|err| format!("Couldn't write the update helper: {err}"))?;
     // cmd fills in the variable itself and runs the file as one quoted name. Any path put on this line directly would
     // be split at a `&`, and `start` can't run a script from such a folder at all. /D and /V:OFF: no autorun commands,
     // and `!` stays a normal character, whatever this PC's cmd settings are.
     Command::new("cmd")
         .raw_arg("/D /E:ON /V:OFF /S /C \"\"%ZOOCHATTR_UPDATE_HELPER%\"\"")
-        .env("ZOOCHATTR_UPDATE_HELPER", &helper)
+        .env("ZOOCHATTR_UPDATE_HELPER", plain_path(&helper))
         .env("ZOOCHATTR_UPDATE_EXE", current_exe)
         .env("ZOOCHATTR_UPDATE_NEW", new_exe)
         .env("ZOOCHATTR_UPDATE_BAK", current_exe.with_extension("exe.bak"))
@@ -935,6 +994,183 @@ mod swap_tests {
     fn characters_with_a_meaning_in_cmd_work() {
         updates_in("cmdchars", "a & b ^ c %PATH% !d!");
         updates_in("nospace", "a&b^(c);d,e=f'g`h+i@j#k$l~m[n]{o}");
+    }
+
+    #[test]
+    fn a_path_in_the_long_form_works() {
+        let mut rig = Rig::new("longform");
+        // What the app sees as its own path when another program started it that way.
+        for path in [&mut rig.current, &mut rig.new] {
+            *path = format!(r"\\?\{}", path.display()).into();
+        }
+        rig.start_helper(10, 3);
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
+    }
+
+    #[test]
+    fn cmd_gets_the_plain_form_of_a_path() {
+        for (path, plain) in [
+            (r"\\?\C:\Zoé & Max\zoochattr-update.cmd", r"C:\Zoé & Max\zoochattr-update.cmd"),
+            (r"\\?\UNC\server\share\Zoo\zoochattr-update.cmd", r"\\server\share\Zoo\zoochattr-update.cmd"),
+            (r"C:\Zoo\zoochattr-update.cmd", r"C:\Zoo\zoochattr-update.cmd"),
+            (r"\\server\share\Zoo\zoochattr-update.cmd", r"\\server\share\Zoo\zoochattr-update.cmd"),
+        ] {
+            assert_eq!(plain_path(Path::new(path)).as_os_str(), plain);
+        }
+    }
+
+    /// Takes this right away from everyone: S-1-1-0 is Everyone, under any Windows language.
+    fn deny_everyone(path: &Path, right: &str) {
+        let rule = format!("*S-1-1-0:({right})");
+        let done = Command::new("icacls").arg(path).args(["/deny", &rule]).output().unwrap();
+        assert!(done.status.success());
+    }
+
+    #[test]
+    fn a_helper_that_windows_refuses_to_run_is_an_error() {
+        let rig = Rig::new("refused");
+        let mut app = rig.run_old_app(10);
+        // It can be written but not read. cmd starts, says "Access is denied" to nobody, and ends.
+        fs::write(&rig.helper, "").unwrap();
+        deny_everyone(&rig.helper, "RD");
+        let started = write_and_spawn_windows_helper(&rig.current, &rig.new);
+        assert_eq!(started, Err(HELPER_REFUSED.to_string()), "the app would close now, and not come back");
+        rig.assert_old_kept();
+        assert!(!rig.new.exists(), "the .new file must not stay behind");
+        assert!(!rig.helper.exists(), "the script must not stay behind");
+        let _ = app.kill();
+        let _ = app.wait();
+    }
+
+    #[test]
+    fn a_helper_that_cant_be_written_leaves_no_new_exe() {
+        let rig = Rig::new("unwritten");
+        fs::create_dir(&rig.helper).unwrap();
+        assert!(write_and_spawn_windows_helper(&rig.current, &rig.new).is_err());
+        rig.assert_old_kept();
+        assert!(!rig.new.exists(), "the .new file must not stay behind");
+    }
+
+    #[test]
+    fn an_app_under_another_name_closes_at_once() {
+        // It runs as "ZooChattr (2).exe", say, beside the ZooChattr.exe that gets replaced. Nothing runs that one, so
+        // the helper starts the new version after a second, and it quits again if the app is still open.
+        let rig = Rig::new("othername");
+        assert_eq!(write_and_spawn_windows_helper(&rig.current, &rig.new), Ok(()));
+        // The app closes now. That has to be before the swap.
+        rig.assert_old_kept();
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
+    }
+
+    #[test]
+    fn a_working_helper_is_not_taken_for_a_refused_one() {
+        let rig = Rig::in_folder("working", "Zoé & Max ^ 100% (été)");
+        let mut app = rig.run_old_app(5);
+        assert_eq!(write_and_spawn_windows_helper(&rig.current, &rig.new), Ok(()));
+        rig.assert_old_kept();
+        app.wait().unwrap();
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
+    }
+
+    /// How many bytes this PC has written to the drive that holds `path`. None where Windows doesn't count them.
+    fn written_to_drive(path: &Path) -> Option<u64> {
+        use std::{ffi::c_void, os::windows::io::AsRawHandle, ptr::null_mut};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                device: *mut c_void,
+                code: u32,
+                input: *mut c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        const IOCTL_DISK_PERFORMANCE: u32 = 0x0007_0020;
+        let letter = path.to_str()?.get(..2)?;
+        let drive = fs::OpenOptions::new().access_mode(0).open(format!(r"\\.\{letter}")).ok()?;
+        // Room for a DISK_PERFORMANCE. Its second number is BytesWritten.
+        let mut counts = [0u64; 11];
+        let (size, mut returned) = (size_of_val(&counts) as u32, 0);
+        let (device, output) = (drive.as_raw_handle(), counts.as_mut_ptr().cast());
+        let ok = unsafe {
+            DeviceIoControl(device, IOCTL_DISK_PERFORMANCE, null_mut(), 0, output, size, &mut returned, null_mut())
+        };
+        (ok != 0).then_some(counts[1])
+    }
+
+    #[test]
+    fn the_new_exe_is_on_the_drive_before_the_swap() {
+        let rig = Rig::new("flushed");
+        // Big, so that what other programs write meanwhile can't pass for it, and of a kind no drive can squeeze.
+        let mut number = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut build = Vec::new();
+        while build.len() < 16 * 1024 * 1024 {
+            number ^= number << 13;
+            number ^= number >> 7;
+            number ^= number << 17;
+            build.extend_from_slice(&number.to_le_bytes());
+        }
+        let unpacked = rig.dir.join("unpacked.exe");
+        fs::write(&unpacked, &build).unwrap();
+        let Some(before) = written_to_drive(&rig.dir) else { return };
+        place_new_exe(&unpacked, &rig.new).unwrap();
+        let written = written_to_drive(&rig.dir).unwrap() - before;
+        assert!(written >= build.len() as u64, "a power cut would lose it: only {written} bytes are on the drive");
+        assert!(fs::read(&rig.new).unwrap() == build);
+    }
+
+    #[test]
+    fn a_new_exe_that_cant_be_flushed_is_still_placed() {
+        let rig = Rig::new("unflushed");
+        // The copy is read-only as well, so it can't be opened for writing.
+        let mut read_only = fs::metadata(&rig.new).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(&rig.new, read_only).unwrap();
+        let placed = rig.dir.join("placed.exe");
+        assert_eq!(place_new_exe(&rig.new, &placed), Ok(()));
+        assert!(fs::read(&placed).unwrap() == rig.new_bytes);
+    }
+
+    /// A release zip with this exe in it.
+    fn release_zip(exe: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("ZooChattr-portable/ZooChattr.exe", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(exe).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_failed_install_leaves_nothing_in_the_temp_folder() {
+        let rig = Rig::new("nowrite");
+        fs::remove_file(&rig.new).unwrap();
+        // Like Program Files: a folder where no file may be added.
+        deny_everyone(rig.current.parent().unwrap(), "WD");
+        let staging = rig.dir.join("staging");
+        let failed = install_zip(&rig.current, release_zip(&rig.new_bytes), &staging).unwrap_err();
+        assert!(failed.starts_with("Couldn't place the new exe"), "{failed}");
+        assert!(!staging.exists(), "a whole copy of the exe stays behind after every try");
+        rig.assert_old_kept();
+    }
+
+    #[test]
+    fn a_whole_install_swaps_the_exe_and_tidies_up() {
+        let rig = Rig::in_folder("whole", "Zoé & Max ^ 100% (été)");
+        fs::remove_file(&rig.new).unwrap();
+        let mut app = rig.run_old_app(5);
+        let staging = rig.dir.join("staging");
+        assert_eq!(install_zip(&rig.current, release_zip(&rig.new_bytes), &staging), Ok(()));
+        assert!(!staging.exists());
+        rig.assert_old_kept();
+        app.wait().unwrap();
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
     }
 
     #[test]

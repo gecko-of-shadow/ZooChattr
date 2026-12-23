@@ -49,6 +49,11 @@ function form(data: Record<string, string>): URLSearchParams {
 
 /** Twitch's auth endpoints occasionally hang; never let a login check stall startup. */
 const timeout = () => AbortSignal.timeout(10_000);
+/** Giving up on a renewal can cost the login: Twitch may have used up the refresh token already. */
+const RENEWAL_TIMEOUT_MS = 45_000;
+/** How often, and how far apart, a login you just approved is checked before it's given up. */
+const NEW_LOGIN_CHECKS = 5;
+const NEW_LOGIN_CHECK_GAP_MS = 2_000;
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -98,8 +103,22 @@ export async function validateToken(accessToken: string): Promise<ValidateRespon
   return (await res.json()) as ValidateResponse;
 }
 
+/** Whose token this is. Asked more than once: the code is used up, so giving up means approving a new one. */
+async function checkNewToken(accessToken: string): Promise<ValidateResponse | null> {
+  for (let check = 1; ; check++) {
+    try {
+      return await validateToken(accessToken);
+    } catch {
+      if (check === NEW_LOGIN_CHECKS) {
+        throw new AuthError("You approved the login, but Twitch then stopped answering. Get a fresh code to try again.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, NEW_LOGIN_CHECK_GAP_MS));
+    }
+  }
+}
+
 async function sessionFromTokens(clientId: string, tokens: TokenResponse): Promise<Session> {
-  const info = await validateToken(tokens.access_token);
+  const info = await checkNewToken(tokens.access_token);
   if (!info) throw new AuthError("Twitch issued a token that it then rejected. Try logging in again.");
   return {
     clientId,
@@ -130,6 +149,8 @@ export async function pollDeviceFlow(clientId: string, deviceCode: string): Prom
   const message = (await readError(res)).toLowerCase();
   if (message.includes("pending")) return { status: "pending" };
   if (message.includes("slow_down") || message.includes("slow down")) return { status: "slow_down" };
+  // Trouble at Twitch says nothing about the code: it can still be approved.
+  if (res.status === 429 || res.status >= 500) return { status: "pending" };
   if (message.includes("denied") || message.includes("declined")) return { status: "denied" };
   if (message.includes("invalid device code") || message.includes("expired")) return { status: "expired" };
   throw new AuthError(`Twitch login failed: ${message}`);
@@ -140,7 +161,7 @@ export async function refreshSession(session: Session): Promise<Session | null> 
   if (!session.refreshToken) return null;
   const res = await fetch(`${config.authBase}/oauth2/token`, {
     method: "POST",
-    signal: timeout(),
+    signal: AbortSignal.timeout(RENEWAL_TIMEOUT_MS),
     body: form({
       client_id: session.clientId,
       grant_type: "refresh_token",
@@ -150,8 +171,8 @@ export async function refreshSession(session: Session): Promise<Session | null> 
   if (res.status === 400 || res.status === 401) return null;
   if (!res.ok) throw new Error(`Couldn't refresh login: ${await readError(res)}`);
   const tokens = (await res.json()) as TokenResponse;
-  // The old refresh token is spent now, so nothing may come between this answer and saving it. The next hourly check
-  // notices a changed name.
+  // The old refresh token is spent now, so nothing may come between this answer and saving it. A changed name isn't
+  // part of it: the start-up asks for that once this is saved, and later on the hourly check notices it.
   return {
     ...session,
     accessToken: tokens.access_token,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TtsQueue, type TtsUtterance } from "./queue";
 
-const u = (text: string, channel = "a"): TtsUtterance => ({ channel, speakerKey: "k", text, voice: "Aoede" });
+const u = (text: string, channel = "a"): TtsUtterance => ({ id: text, login: "k", channel, speakerKey: "k", text, voice: "Aoede" });
 
 describe("TtsQueue", () => {
   it("queue mode keeps order and drops the oldest past 8", () => {
@@ -19,12 +19,17 @@ describe("TtsQueue", () => {
     expect(q.poll()?.text).toBe("2");
   });
 
-  it("clears all or one channel", () => {
+  it("clears all or only the lines that match", () => {
     const q = new TtsQueue();
     q.enqueue(u("1", "a"));
     q.enqueue(u("2", "b"));
-    q.clearChannel("a");
+    q.enqueue(u("3", "b"));
+    expect(q.remove((line) => line.channel === "a")).toBe(true);
+    expect(q.remove((line) => line.channel === "a")).toBe(false);
     expect(q.channels()).toEqual(["b"]);
+    expect(q.remove((line) => line.id === "2")).toBe(true);
+    expect(q.poll()?.text).toBe("3");
+    q.enqueue(u("4"));
     q.clear();
     expect(q.size).toBe(0);
   });

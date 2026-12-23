@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { toast } from "sonner";
 import { chat, HISTORY_FLUSH_MS, HISTORY_TRIM_MS, ALL_CHANNELS, EMOTE_RETRY_GAP_MS } from "@/lib/chat/controller";
 import { HISTORY_HARD_CAP } from "@/lib/chat/history";
@@ -7,10 +7,10 @@ import { emoteRegistry } from "@/lib/emotes/registry";
 import * as platform from "@/lib/platform";
 import { settingsLoadFailure } from "@/lib/platform";
 import { newChannelView, useChat } from "@/store/chat";
-import { DEFAULT_SETTINGS, NOT_SAVED_NOTE, restoreSummary } from "@/store/settings";
+import { DEFAULT_SETTINGS, NOT_SAVED_NOTE, restoreSummary, sanitizeSettings } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import type { ChatMessage } from "@/lib/twitch/types";
-import type { IrcMessage } from "@/lib/irc/parser";
+import { parseIrcLine, type IrcMessage } from "@/lib/irc/parser";
 
 const memory = new Map<string, string>();
 const tabMemory = new Map<string, string>();
@@ -54,6 +54,11 @@ function serverLine(id: string, ts: number, text: string): string {
 function serverAnswer(lines: string[], status = 200): Response {
   const error = status === 401 ? "unauthorized" : null;
   return new Response(JSON.stringify({ messages: lines, error, error_code: error }), { status });
+}
+
+/** The same line arriving on the live connection. */
+function receive(id: string, ts: number, text = "hi"): void {
+  (chat as unknown as { onReadMessage: (message: IrcMessage | null) => void }).onReadMessage(parseIrcLine(serverLine(id, ts, text)));
 }
 
 /** History on, a history server set, and its read token saved. */
@@ -115,11 +120,13 @@ function resetHistoryBookkeeping(): void {
     historyWriting: Map<string, Promise<void>>;
     historyFlushTimer: ReturnType<typeof setInterval> | null;
     historyTrimmedAt: number;
+    twitchTime: number;
   };
   internal.historyUnsaved.clear();
   internal.historyOnDisk.clear();
   internal.historyWriting.clear();
   internal.historyTrimmedAt = 0;
+  internal.twitchTime = 0;
   if (internal.historyFlushTimer) clearInterval(internal.historyFlushTimer);
   internal.historyFlushTimer = null;
 }
@@ -318,6 +325,23 @@ describe("chat controller view and history", () => {
     expect(JSON.parse(memory.get(SETTINGS_KEY) ?? "{}")).toMatchObject({ channels: ["a"] });
   });
 
+  it("a full word list keeps its words and names the ones that didn't fit", () => {
+    const warning = vi.spyOn(toast, "warning");
+    const full = Array.from({ length: 5000 }, (_, i) => `word${i}`);
+    chat.saveWordList("spellDictionary", full);
+    expect(warning).not.toHaveBeenCalled();
+
+    chat.saveWordList("spellDictionary", [...full, "gecko"]);
+    expect(useChat.getState().settings.spellDictionary).toEqual(full);
+    expect(sanitizeSettings(JSON.parse(memory.get(SETTINGS_KEY) ?? "{}")).spellDictionary).toEqual(full);
+    expect(warning.mock.calls[0][0]).toBe("Your dictionary is full");
+    expect(warning.mock.calls[0][1]?.description).toBe("It holds 5000 words. Not saved: gecko. Remove some words in Settings to make room.");
+
+    chat.saveWordList("highlightWords", [...full, "a", "b", "c", "d", "e"]);
+    expect(warning.mock.calls[1][0]).toBe("Your list of highlight words is full");
+    expect(warning.mock.calls[1][1]?.description).toContain("Not saved: a, b, c and 2 more.");
+  });
+
   it("the Settings toggle still wipes saved logs, as its hint says", async () => {
     await seedSavedLog();
     chat.updateSettings({ rememberChatHistory: false });
@@ -513,6 +537,112 @@ describe("chat controller view and history", () => {
     expect(state.channels.lizardlounge.readMarker).toBe("liz-1");
   });
 
+  describe("while the window is in the tray or minimized", () => {
+    const internal = chat as unknown as {
+      enqueue: (message: ChatMessage) => void;
+      pendingSends: unknown[];
+      resolvePending: (echo: ChatMessage) => boolean;
+    };
+    const say = (...messages: ChatMessage[]) => {
+      for (const message of messages) internal.enqueue(message);
+      vi.advanceTimersByTime(100);
+    };
+    const mention = (channel: string, text: string): ChatMessage => ({ ...line(channel, text), mention: true });
+    const counts = (channel: string) => {
+      const { unread, mentions } = useChat.getState().channels[channel];
+      return { unread, mentions };
+    };
+    const marker = (channel: string) => useChat.getState().channels[channel].readMarker;
+    const onGrid = { mode: "grid" as const, focused: "geckotown", gridChannels: ["geckotown", "lizardlounge"], channels: ["geckotown", "lizardlounge", "offgrid"] };
+
+    afterEach(() => chat.setWindowSeen(true));
+
+    it("counts chats on the grid too; coming back reads them, but not the ones off the grid", () => {
+      seed(onGrid);
+      say(mention("geckotown", "while you look"));
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+
+      chat.setWindowSeen(false);
+      say(mention("geckotown", "hey you"), line("geckotown", "and more"), line("lizardlounge", "hi"), mention("offgrid", "you too"));
+      expect(counts("geckotown")).toEqual({ unread: 2, mentions: 1 });
+      expect(counts("lizardlounge")).toEqual({ unread: 1, mentions: 0 });
+      expect(counts("offgrid")).toEqual({ unread: 1, mentions: 1 });
+
+      chat.setWindowSeen(true);
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+      expect(counts("lizardlounge")).toEqual({ unread: 0, mentions: 0 });
+      expect(counts("offgrid")).toEqual({ unread: 1, mentions: 1 });
+      say(mention("geckotown", "seen again"));
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+    });
+
+    it("marks where you left in each chat on screen, and the divider is still there when you're back", () => {
+      seed(onGrid);
+      say(line("geckotown", "read"), line("lizardlounge", "read"), line("offgrid", "never seen"));
+      chat.setWindowSeen(false);
+      say(line("geckotown", "new"), line("lizardlounge", "new"), line("offgrid", "new"));
+      chat.setWindowSeen(true);
+      say(line("geckotown", "newer"));
+      expect(marker("geckotown")).toBe("geckotown-read");
+      expect(marker("lizardlounge")).toBe("lizardlounge-read");
+      expect(marker("offgrid")).toBeUndefined();
+    });
+
+    it("in view 1 only the open chat is on screen", () => {
+      seed({ ...onGrid, mode: "focused" });
+      say(line("geckotown", "read"));
+      chat.setWindowSeen(false);
+      say(line("geckotown", "new"), line("lizardlounge", "new"));
+      expect(counts("geckotown")).toEqual({ unread: 1, mentions: 0 });
+      chat.setWindowSeen(true);
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+      expect(marker("geckotown")).toBe("geckotown-read");
+      expect(counts("lizardlounge")).toEqual({ unread: 1, mentions: 0 });
+      expect(marker("lizardlounge")).toBeUndefined();
+    });
+
+    it("keeps the divider when you open a pane alone to read what you missed", () => {
+      seed(onGrid);
+      say(line("geckotown", "read"));
+      chat.setWindowSeen(false);
+      say(line("geckotown", "new"));
+      chat.setWindowSeen(true);
+      chat.focus("geckotown");
+      expect(marker("geckotown")).toBe("geckotown-read");
+      chat.setMode("grid");
+      expect(marker("geckotown")).toBeUndefined();
+    });
+
+    it("leaves no divider for the next line when nothing was said meanwhile", () => {
+      seed(onGrid);
+      say(line("geckotown", "read"));
+      chat.setWindowSeen(false);
+      chat.setWindowSeen(true);
+      say(line("geckotown", "you saw this one come in"));
+      expect(marker("geckotown")).toBeUndefined();
+    });
+
+    it("a line that came in just before it went away counts as read", () => {
+      seed(onGrid);
+      internal.enqueue(mention("geckotown", "just in time"));
+      chat.setWindowSeen(false);
+      vi.advanceTimersByTime(100);
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+      expect(marker("geckotown")).toBe("geckotown-just in time");
+    });
+
+    it("keeps the place when Twitch confirms the last thing you said after you left", () => {
+      seed(onGrid);
+      say({ ...line("geckotown", "bye", "send-1"), self: true, pending: "sending" });
+      internal.pendingSends = [{ id: "send-1", channel: "geckotown", text: "bye", state: "sending", timer: 0 }];
+      chat.setWindowSeen(false);
+      internal.resolvePending({ ...line("geckotown", "bye", "twitch-1"), self: true });
+      say(line("geckotown", "new"));
+      chat.setWindowSeen(true);
+      expect(marker("geckotown")).toBe("twitch-1");
+    });
+  });
+
   it("\"−\" empties a pane in place: the panes after it don't move and the channel stays joined", () => {
     seed({ mode: "grid", focused: "a", gridChannels: ["a", "b", "c", "d"], channels: ["a", "b", "c", "d"] });
     chat.hideFromGrid("b");
@@ -652,6 +782,7 @@ describe("chat controller view and history", () => {
   it("drops old lines from the saved logs soon after the start, then every few hours", async () => {
     const trim = vi.spyOn(platform, "trimChatHistory").mockResolvedValue();
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    receive("live-1", Date.now());
     (chat as unknown as { armHistoryFlush: () => void }).armHistoryFlush();
     await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
     expect(trim).toHaveBeenCalledTimes(1);
@@ -670,13 +801,114 @@ describe("chat controller view and history", () => {
     expect(trim).toHaveBeenCalledTimes(3);
   });
 
+  describe("when the PC clock is wrong", () => {
+    const HOUR = 60 * 60_000;
+    let trim: MockInstance<typeof platform.trimChatHistory>;
+
+    beforeEach(() => {
+      trim = vi.spyOn(platform, "trimChatHistory").mockResolvedValue();
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+      (chat as unknown as { armHistoryFlush: () => void }).armHistoryFlush();
+    });
+
+    /** Moves the PC clock, not the timers, and lets the next one run. */
+    async function moveClock(by: number): Promise<void> {
+      vi.setSystemTime(Date.now() + by);
+      await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+    }
+
+    it("a clock days ahead doesn't delete the saved logs", async () => {
+      const start = Date.now();
+      receive("live-1", start);
+      await moveClock(0);
+      expect(trim).toHaveBeenCalledTimes(1);
+
+      await moveClock(72 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(1);
+      // Twitch goes on sending the real time.
+      receive("live-2", start + HOUR);
+      await vi.advanceTimersByTimeAsync(2 * HISTORY_TRIM_MS);
+      expect(trim).toHaveBeenCalledTimes(1);
+
+      // Right again, and more than six hours after the last trim.
+      await moveClock(-72 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(2);
+    });
+
+    it("nothing is dropped before Twitch has sent a line, when only the PC clock is known", async () => {
+      await moveClock(72 * HOUR);
+      // A line without a time gets the PC clock's, so it says nothing about that clock.
+      (chat as unknown as { onReadMessage: (message: IrcMessage | null) => void }).onReadMessage(
+        parseIrcLine("@id=no-time;user-id=7 :ada!ada@ada.tmi.twitch.tv PRIVMSG #geckotown :hi"),
+      );
+      await moveClock(0);
+      expect(trim).not.toHaveBeenCalled();
+
+      await moveClock(-72 * HOUR);
+      receive("live-1", Date.now());
+      await moveClock(0);
+      expect(trim).toHaveBeenCalledTimes(1);
+    });
+
+    it("a clock put back doesn't hold up the next trim", async () => {
+      const start = Date.now();
+      receive("live-1", start);
+      // Less than a day ahead: close enough to trim, and that trim is dated tomorrow.
+      await moveClock(20 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(1);
+      await moveClock(-20 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(2);
+      // Then every six hours, as always.
+      await vi.advanceTimersByTimeAsync(HISTORY_TRIM_MS - HISTORY_FLUSH_MS);
+      expect(trim).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+      expect(trim).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("leaving a channel saves the lines that weren't saved yet, so they are back when you add it again", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    const internal = chat as unknown as ServerInternals & { enqueue: (message: ChatMessage) => void };
+    vi.spyOn(internal.read, "join").mockImplementation(() => undefined);
+    internal.enqueue(line("geckotown", "saved in time"));
+    await chat.flushSavedHistory();
+
+    putMessage("geckotown", line("geckotown", "seen before leaving"));
+    putMessage("geckotown", { ...line("geckotown", "still sending", "send-1"), self: true, pending: "sending" });
+    putMessage("geckotown", line("geckotown", "the divider", "hist-boundary:geckotown"));
+    // The last one isn't even on screen yet.
+    internal.enqueue(line("geckotown", "just in"));
+    chat.removeChannel("geckotown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(parseLog(memory.get(HISTORY_KEY)).map((message) => message.text)).toEqual(["saved in time", "seen before leaving", "just in"]);
+
+    chat.addChannel("geckotown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useChat.getState().channels.geckotown.messages.map((message) => message.text).slice(0, 3)).toEqual([
+      "saved in time",
+      "seen before leaving",
+      "just in",
+    ]);
+  });
+
+  it("leaving a channel writes nothing while history is off", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: false });
+    putMessage("geckotown", line("geckotown", "private"));
+    chat.removeChannel("geckotown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(memory.has(HISTORY_KEY)).toBe(false);
+  });
+
   describe("a write that takes a while", () => {
     let finishWrite: () => void;
     let log: string[];
+    let written: string[];
 
     beforeEach(async () => {
       log = [];
+      written = [];
       vi.spyOn(platform, "appendChatHistory").mockImplementation(async (_channel, messages) => {
+        written.push(...(messages as ChatMessage[]).map((message) => message.text));
         log.push("write starts");
         await new Promise<void>((resolve) => (finishWrite = resolve));
         log.push("written");
@@ -709,6 +941,57 @@ describe("chat controller view and history", () => {
       await clearing;
       expect(log).toEqual(["write starts", "written", "wiped"]);
     });
+
+    describe("when you leave the channel meanwhile", () => {
+      beforeEach(() => {
+        putMessage("geckotown", line("geckotown", "last words"));
+        chat.removeChannel("geckotown");
+      });
+
+      it("its last lines come after that write, once, and quitting waits for them", async () => {
+        const quitting = chat.flushSavedHistory().then(() => log.push("quit"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts"]);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts", "written", "write starts"]);
+        finishWrite();
+        await quitting;
+        expect(log).toEqual(["write starts", "written", "write starts", "written", "quit"]);
+        expect(written).toEqual(["slow", "last words"]);
+      });
+
+      it("adding it again reads the log only after they are in it", async () => {
+        vi.spyOn(platform, "loadChatHistory").mockImplementation(async () => void log.push("read"));
+        vi.spyOn((chat as unknown as ServerInternals).read, "join").mockImplementation(() => undefined);
+        chat.addChannel("geckotown");
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts", "written", "write starts", "written", "read"]);
+      });
+
+      it("Clear history still wipes them", async () => {
+        const clearing = chat.clearSavedHistory();
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await clearing;
+        expect(log).toEqual(["write starts", "written", "write starts", "written", "wiped"]);
+      });
+
+      it("turning history off still wipes the logs, and those lines are never written", async () => {
+        chat.updateSettings({ rememberChatHistory: false });
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts", "written", "wiped"]);
+        expect(written).toEqual(["slow"]);
+      });
+    });
   });
 
   it("Clear history also covers a log that is still loading", async () => {
@@ -724,6 +1007,121 @@ describe("chat controller view and history", () => {
     });
     await chat.clearSavedHistory();
     expect(useChat.getState().channels.geckotown.messages).toEqual([]);
+  });
+
+  describe("chat you cleared", () => {
+    const internal = chat as unknown as ServerInternals;
+    const MINUTE = 60_000;
+    /** What recent-messages holds. It sends all of it whatever it's asked, so only ZooChattr can leave lines out. */
+    let service: string[];
+    let asked: URL[];
+
+    beforeEach(() => {
+      service = [serverLine("old-1", Date.now() - 10 * MINUTE, "before the clear")];
+      asked = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        asked.push(new URL(String(input)));
+        return serverAnswer(service);
+      });
+      vi.spyOn(platform, "clearChatHistory").mockImplementation(async () => void memory.delete(HISTORY_KEY));
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true, publicHistory: true });
+      putMessage("geckotown", { ...line("geckotown", "before the clear", "old-1"), ts: Date.now() - 10 * MINUTE });
+    });
+
+    const fill = async () => internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+    /** Chat lines on screen: no notes, no divider. */
+    const shown = () =>
+      useChat
+        .getState()
+        .channels.geckotown.messages.filter((message) => message.kind === "chat")
+        .map((message) => message.text);
+
+    /** Quits, and starts again minutes later with the settings and the log that were saved. */
+    async function restart(): Promise<void> {
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      resetHistoryBookkeeping();
+      const settings = sanitizeSettings(JSON.parse(memory.get(SETTINGS_KEY) ?? "{}"));
+      useChat.setState({ settings, channels: { geckotown: newChannelView("geckotown") } });
+      await internal.restoreHistory(["geckotown"]);
+      await fill();
+    }
+
+    it("stays away after a restart; what was said later is filled in", async () => {
+      const clearedAt = Date.now();
+      await chat.clearSavedHistory();
+      expect(shown()).toEqual([]);
+      service.push(serverLine("new-1", clearedAt + MINUTE, "after the clear"));
+      await restart();
+      expect(asked[0].searchParams.get("after")).toBe(String(clearedAt));
+      expect(shown()).toEqual(["after the clear"]);
+      expect(parseLog(memory.get(HISTORY_KEY)).map((message) => message.text)).toEqual([
+        "Filled in 1 message from recent-messages.",
+        "after the clear",
+      ]);
+    });
+
+    it("stays away when a fill was already on its way", async () => {
+      useChat.setState({ channels: { geckotown: newChannelView("geckotown") } });
+      const filling = internal.fetchServerHistory(["geckotown"]);
+      await chat.clearSavedHistory();
+      internal.applyServerHistory(await filling);
+      expect(useChat.getState().channels.geckotown.messages).toEqual([]);
+      expect(memory.has(HISTORY_KEY)).toBe(false);
+    });
+
+    it("stays away when you cleared it by turning history off", async () => {
+      chat.updateSettings({ rememberChatHistory: false });
+      await restart();
+      expect(asked).toEqual([]);
+      service.push(serverLine("new-1", Date.now(), "after the clear"));
+      chat.updateSettings({ rememberChatHistory: true });
+      await restart();
+      expect(shown()).toEqual(["after the clear"]);
+    });
+
+    it("stays away after an older backup is restored or the settings are reset", async () => {
+      const clearedAt = Date.now();
+      await chat.clearSavedHistory();
+      chat.restoreBackup({ ...DEFAULT_SETTINGS, historyClearedAt: clearedAt - 60 * MINUTE });
+      expect(useChat.getState().settings.historyClearedAt).toBe(clearedAt);
+      chat.resetPreferences();
+      expect(useChat.getState().settings.historyClearedAt).toBe(clearedAt);
+      await restart();
+      expect(shown()).toEqual([]);
+
+      // Cleared later on the PC the backup is from.
+      chat.restoreBackup({ ...DEFAULT_SETTINGS, historyClearedAt: clearedAt + 60 * MINUTE });
+      expect(useChat.getState().settings.historyClearedAt).toBe(clearedAt + 60 * MINUTE);
+    });
+
+    it("stays away when the PC clock is behind Twitch's", async () => {
+      const twitchNow = Date.now() + 60 * MINUTE;
+      receive("live-1", twitchNow, "live, by Twitch's clock");
+      await vi.advanceTimersByTimeAsync(100);
+      putMessage("geckotown", { ...line("geckotown", "filled in a moment ago", "filled-1"), ts: twitchNow + 1_000 });
+      service = [
+        serverLine("live-1", twitchNow, "live, by Twitch's clock"),
+        serverLine("filled-1", twitchNow + 1_000, "filled in a moment ago"),
+        serverLine("new-1", twitchNow + MINUTE, "after the clear"),
+      ];
+      await chat.clearSavedHistory();
+      await restart();
+      expect(shown()).toEqual(["after the clear"]);
+    });
+
+    it("a PC clock that was days ahead doesn't keep new chat out", async () => {
+      const start = Date.now();
+      vi.setSystemTime(start + 72 * 60 * MINUTE);
+      await chat.clearSavedHistory();
+      vi.setSystemTime(start + MINUTE);
+      // The first live line after the clear gives the real time.
+      receive("live-1", start + MINUTE, "live again");
+      service.push(serverLine("live-1", start + MINUTE, "live again"), serverLine("new-1", start + 2 * MINUTE, "said while closed"));
+      await vi.advanceTimersByTimeAsync(100);
+      await chat.flushSavedHistory();
+      await restart();
+      expect(shown()).toEqual(["live again", "said while closed"]);
+    });
   });
 
   it("says so when Clear history fails", async () => {
@@ -1148,6 +1546,72 @@ describe("chat controller view and history", () => {
     internal.session = null;
   });
 
+  describe("your own message, saved before Twitch sent it back", () => {
+    const internal = chat as unknown as ServerInternals & {
+      session: unknown;
+      write: unknown;
+      onReadMessage: (message: IrcMessage | null) => void;
+      onWriteMessage: (message: IrcMessage | null) => void;
+    };
+    const ownLine = (id: string, text: string) =>
+      `@id=${id};display-name=Me;tmi-sent-ts=${Date.now()};user-id=1 :me!me@me.tmi.twitch.tv PRIVMSG #geckotown :${text}`;
+    const shown = () => useChat.getState().channels.geckotown.messages;
+
+    beforeEach(async () => {
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+      internal.session = { login: "me", userId: "1", clientId: "c", accessToken: "t", expiresAt: 1, scopes: [] };
+      internal.write = { privmsg: () => true };
+      expect(chat.send("geckotown", "good morning").ok).toBe(true);
+      // Twitch confirms it on the sending connection, then the 30 s save runs.
+      internal.onWriteMessage(parseIrcLine("@mod=0 :tmi.twitch.tv USERSTATE #geckotown"));
+      await chat.flushSavedHistory();
+      expect(parseLog(memory.get(HISTORY_KEY)).map((message) => message.text)).toEqual(["good morning"]);
+    });
+
+    afterEach(() => {
+      internal.session = null;
+      internal.write = null;
+    });
+
+    /** Quits (the last save), then starts again with what is in the log. */
+    async function restart(): Promise<void> {
+      await chat.flushSavedHistory();
+      resetHistoryBookkeeping();
+      useChat.setState({ channels: { geckotown: newChannelView("geckotown") } });
+      await internal.restoreHistory(["geckotown"]);
+    }
+
+    it("is there once after a restart", async () => {
+      internal.onReadMessage(parseIrcLine(ownLine("twitch-1", "good morning")));
+      expect(shown().map((message) => message.id)).toEqual(["twitch-1"]);
+      await restart();
+      expect(shown().filter((message) => message.text === "good morning").map((message) => message.id)).toEqual(["twitch-1"]);
+    });
+
+    it("is there once when it never came back but the history server has it", async () => {
+      await restart();
+      useHistoryServer();
+      vi.stubGlobal("fetch", async () =>
+        serverAnswer([ownLine("twitch-1", "good morning"), serverLine("gap-1", Date.now() + 1_000, "said while closed")]),
+      );
+      internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+      expect(shown().map((message) => message.text)).toEqual([
+        "good morning",
+        "Filled in 1 message from your history server.",
+        "said while closed",
+        "Earlier session — new messages appear below",
+      ]);
+      expect(shown()[0].id).toBe("twitch-1");
+
+      // Saved with Twitch's id too, and known by it: a late echo doesn't show it again.
+      const debug = vi.spyOn(console, "debug").mockImplementation(() => undefined);
+      internal.onReadMessage(parseIrcLine(ownLine("twitch-1", "good morning")));
+      expect(debug).toHaveBeenCalled();
+      await restart();
+      expect(shown().filter((message) => message.text === "good morning").map((message) => message.id)).toEqual(["twitch-1"]);
+    });
+  });
+
   it("shows a live PRIVMSG once when Twitch delivers it twice", async () => {
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"] });
     const internal = chat as unknown as { onReadMessage: (message: IrcMessage) => void };
@@ -1273,6 +1737,152 @@ describe("chat controller view and history", () => {
     internal.write = undefined as unknown as typeof internal.write;
   });
 
+  describe("a message you send", () => {
+    const internal = chat as unknown as {
+      session: unknown;
+      write: { privmsg: () => boolean } | null;
+      enqueue: (message: ChatMessage) => void;
+      onReadMessage: (message: IrcMessage) => void;
+      onNotice: (message: IrcMessage, fromWrite: boolean) => void;
+    };
+    const irc = (command: string, channel: string, text: string, tags: Record<string, string>): IrcMessage => ({
+      raw: "",
+      tags,
+      prefix: "me!me@me.tmi.twitch.tv",
+      nick: "me",
+      command,
+      params: [`#${channel}`, text],
+    });
+    const reject = (channel: string, reason: string) =>
+      internal.onNotice(irc("NOTICE", channel, reason, { "msg-id": "msg_ratelimit" }), true);
+    /** Whether the red "Not sent" line is on screen with nothing over it. */
+    let lineInView = false;
+    const toasts = () => toast.getToasts().map((t) => ("title" in t ? [t.title, t.description] : []));
+
+    beforeEach(() => {
+      lineInView = false;
+      const redLine = {
+        getBoundingClientRect: () => ({ left: 0, top: 0, height: 10 }),
+        contains: (hit: unknown) => hit === redLine,
+      };
+      vi.stubGlobal("document", {
+        hasFocus: () => true,
+        querySelector: () => (lineInView ? redLine : null),
+        elementFromPoint: () => (lineInView ? redLine : null),
+      });
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+      toast.dismiss();
+      seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown", "lizardlounge"], channels: ["geckotown", "lizardlounge"] });
+      internal.session = { login: "me", userId: "1", clientId: "c", accessToken: "t", expiresAt: Date.now() + 60_000, scopes: [] };
+      internal.write = { privmsg: () => true };
+    });
+
+    afterEach(() => {
+      chat.setWindowSeen(true);
+      lineInView = true;
+      vi.advanceTimersByTime(20_000);
+      toast.dismiss();
+    });
+
+    it("takes that chat's log back to live; a refused one and everybody else's lines don't", () => {
+      const sent = (channel: string) => useChat.getState().channels[channel].sent ?? 0;
+      expect(chat.send("geckotown", "hello").ok).toBe(true);
+      expect(sent("geckotown")).toBe(1);
+      expect(sent("lizardlounge")).toBe(0);
+      internal.enqueue(line("geckotown", "somebody else"));
+      internal.enqueue({ ...line("geckotown", "me, on my phone"), self: true });
+      vi.advanceTimersByTime(100);
+      expect(chat.send("geckotown", "/ban someone").ok).toBe(false);
+      expect(sent("geckotown")).toBe(1);
+      expect(chat.send("geckotown", "hello again").ok).toBe(true);
+      expect(sent("geckotown")).toBe(2);
+    });
+
+    it("says in a toast that it wasn't sent, where and why, when you can't see its row", () => {
+      chat.send("lizardlounge", "hello");
+      reject("lizardlounge", "You are sending messages too quickly.");
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([["Your message to #lizardlounge wasn't sent", "You are sending messages too quickly."]]);
+    });
+
+    it("says it too when Twitch never confirms the message", () => {
+      chat.send("geckotown", "hello");
+      vi.advanceTimersByTime(9_900);
+      expect(toasts()).toEqual([]);
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([
+        ["Your message to #geckotown wasn't sent", "Twitch never confirmed this message, so it probably wasn't sent."],
+      ]);
+    });
+
+    it("needs no toast when you can read the red line under it", () => {
+      lineInView = true;
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(3_000);
+      lineInView = false;
+      vi.advanceTimersByTime(3_000);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("says it after all when busy chat pushes the red line away before you could read it", () => {
+      lineInView = true;
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(600);
+      expect(toasts()).toEqual([]);
+      lineInView = false;
+      vi.advanceTimersByTime(600);
+      expect(toasts()).toHaveLength(1);
+    });
+
+    it("takes the toast away as soon as the red line comes into view", () => {
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toHaveLength(1);
+      lineInView = true;
+      vi.advanceTimersByTime(300);
+      expect(toasts()).toEqual([]);
+      lineInView = false;
+      vi.advanceTimersByTime(3_000);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("takes the toast away when Twitch confirms the message after all", () => {
+      chat.send("geckotown", "hello");
+      vi.advanceTimersByTime(11_000);
+      expect(toasts()).toHaveLength(1);
+      internal.onReadMessage(irc("PRIVMSG", "geckotown", "hello", { id: "twitch-1", "tmi-sent-ts": String(Date.now()) }));
+      vi.advanceTimersByTime(3_000);
+      expect(useChat.getState().channels.geckotown.messages.map((m) => [m.id, m.pending])).toEqual([["twitch-1", undefined]]);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("waits with the toast while the window is in the tray", () => {
+      chat.send("geckotown", "hello");
+      chat.setWindowSeen(false);
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(60_000);
+      expect(toasts()).toEqual([]);
+      chat.setWindowSeen(true);
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([["Your message to #geckotown wasn't sent", "Slow down."]]);
+    });
+
+    it("stops looking for the red line once you closed the toast", () => {
+      const before = vi.getTimerCount();
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toHaveLength(1);
+      toast.dismiss();
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(before);
+    });
+  });
+
   it("clears a reply aimed at a channel you leave", () => {
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown", "other"] });
     useUi.setState({
@@ -1303,6 +1913,7 @@ describe("follow list states for the channel picker", () => {
     session: unknown;
     liveTimer: ReturnType<typeof setInterval> | null;
     followsGeneration: number;
+    armFollows: () => void;
   };
 
   beforeEach(() => {
@@ -1352,6 +1963,38 @@ describe("follow list states for the channel picker", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(useChat.getState().followsState).toBe("ok");
     expect(Object.keys(useChat.getState().follows)).toEqual(["geckotown"]);
+  });
+
+  it("asks for no live dots during a night in the tray, keeps the login fresh, and catches up when you're back", async () => {
+    vi.useFakeTimers();
+    seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"] });
+    const saved = vi.spyOn(platform, "saveSession").mockResolvedValue();
+    const hour = 3_600_000;
+    const renewed = { access_token: "next", refresh_token: "next", expires_in: 4 * 3600, scope: session.scopes };
+    let asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify(url.endsWith("/oauth2/token") ? renewed : { data: [], pagination: {} }), { status: 200 });
+    });
+    try {
+      internal.session = { ...session, refreshToken: "first", expiresAt: Date.now() + 4 * hour };
+      internal.armFollows();
+      await vi.advanceTimersByTimeAsync(1_000);
+      asked = [];
+      chat.setWindowSeen(false);
+      await vi.advanceTimersByTimeAsync(10 * hour);
+      expect(asked.filter((url) => !url.endsWith("/oauth2/token"))).toEqual([]);
+      expect((internal.session as { expiresAt: number }).expiresAt).toBeGreaterThan(Date.now());
+
+      chat.setWindowSeen(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(asked.some((url) => url.includes("/streams"))).toBe(true);
+    } finally {
+      chat.setWindowSeen(true);
+      saved.mockRestore();
+      if (internal.liveTimer) clearInterval(internal.liveTimer);
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing while logged out", () => {

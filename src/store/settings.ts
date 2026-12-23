@@ -1,10 +1,12 @@
 import { CONCRETE_SKINS, DEFAULT_AUTO_DARK, DEFAULT_AUTO_LIGHT, DEFAULT_SKIN, SKIN_ORDER, type ConcreteSkin, type Skin } from "@/lib/themes";
+import { isUsableTime } from "@/lib/chat/messageTime";
 import { parseHistoryServer } from "@/lib/chat/remoteHistory";
 import { viewForSlots } from "@/lib/gridLayout";
 import { EMPTY_PANE, paneChannels, trimPanes } from "@/lib/view/panes";
 import type { ThirdPartyProvider } from "@/lib/emotes/types";
 import { normalizeChannelName } from "@/lib/twitch/messages";
 import { DEFAULT_TTS_SETTINGS, sanitizeTtsSettings, type TtsSettings } from "@/lib/tts/settings";
+import { sanitizeTtsUsage, type TtsUsage } from "@/lib/tts/usage";
 
 export type { Skin } from "@/lib/themes";
 /** `grid`: several channels in boxes. `focused`: one channel fills the window (Single). */
@@ -94,6 +96,8 @@ export interface Settings {
    * chat from the public recent-messages service (recent-messages.robotty.de). It learns which channels you open.
    */
   publicRecentMessages: boolean;
+  /** When you last cleared the saved chat (ms, 0: never). Chat up to then isn't filled in again. */
+  historyClearedAt: number;
   /** Ask GitHub for a newer portable build when ZooChattr starts (and every few hours). */
   autoCheckUpdates: boolean;
   /**
@@ -156,6 +160,8 @@ export interface Settings {
 
   /** Chat read aloud with Google Chirp 3 HD voices. The API key is in the credential store. */
   tts: TtsSettings;
+  /** Characters sent to Google each month. A count, not a preference: Restore and Reset leave it alone. */
+  ttsUsage: TtsUsage;
 }
 
 /** Features that can be switched off for one channel without changing the global switches. */
@@ -257,6 +263,7 @@ export const DEFAULT_SETTINGS: Settings = {
   historyServer: "",
   historyServerOff: false,
   publicRecentMessages: true,
+  historyClearedAt: 0,
   autoCheckUpdates: true,
   confirmChannelSwitch: true,
   clientId: "",
@@ -282,10 +289,14 @@ export const DEFAULT_SETTINGS: Settings = {
   spellLanguage: "en-US",
   channelOverrides: {},
   tts: DEFAULT_TTS_SETTINGS,
+  ttsUsage: {},
 };
 
-/** Settings that are the user's preferences (everything but the channel list and view). */
-export type PreferenceKey = Exclude<keyof Settings, "version" | "channels" | "gridChannels" | "gridParked" | "focused">;
+/** Settings that are the user's preferences (everything but the channel list, the view, the speech count and when chat was cleared). */
+export type PreferenceKey = Exclude<
+  keyof Settings,
+  "version" | "channels" | "gridChannels" | "gridParked" | "focused" | "historyClearedAt" | "ttsUsage"
+>;
 
 const pick = <T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback;
@@ -293,6 +304,8 @@ const pick = <T extends string | number>(value: unknown, allowed: readonly T[], 
 const bool = (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback);
 
 const MAX_LIST = 200;
+/** Dictionary, highlight words, blocked emotes: more than anyone types, few enough to check on every message. */
+export const MAX_WORDS = 5000;
 /** Favourites are picked one click at a time; emote fans collect a lot of them. */
 const MAX_FAVOURITES = 2000;
 
@@ -309,9 +322,9 @@ function cleanWordList(value: unknown, max = MAX_LIST): string[] {
   return Array.from(out);
 }
 
-/** Textarea text, one entry per line (spaces and commas also separate), to a clean list. */
+/** Textarea text, one entry per line (spaces and commas also separate), to a clean list. All of it: `saveWordList` says what doesn't fit. */
 export function parseWordList(text: string): string[] {
-  return cleanWordList(text.split(/[\n,\s]+/));
+  return cleanWordList(text.split(/[\n,\s]+/), Infinity);
 }
 
 /** Older builds saved "sm" / "md" / "lg". */
@@ -399,6 +412,7 @@ export function sanitizeSettings(raw: unknown): Settings {
         ? input.historyServerOff
         : "historyServer" in input && !(typeof input.historyServer === "string" && parseHistoryServer(input.historyServer)),
     publicRecentMessages: bool(input.publicRecentMessages, DEFAULT_SETTINGS.publicRecentMessages),
+    historyClearedAt: isUsableTime(input.historyClearedAt) ? input.historyClearedAt : 0,
     autoCheckUpdates: bool(input.autoCheckUpdates, DEFAULT_SETTINGS.autoCheckUpdates),
     confirmChannelSwitch: bool(input.confirmChannelSwitch, DEFAULT_SETTINGS.confirmChannelSwitch),
     clientId: typeof input.clientId === "string" ? input.clientId.trim() : "",
@@ -410,7 +424,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     emoteSize: pick(input.emoteSize, [1, 1.5, 2] as const, DEFAULT_SETTINGS.emoteSize),
     emoteAnimation: pick(input.emoteAnimation, ["always", "hover", "never"] as const, DEFAULT_SETTINGS.emoteAnimation),
     overlayEmotes: bool(input.overlayEmotes, DEFAULT_SETTINGS.overlayEmotes),
-    blockedEmotes: cleanWordList(input.blockedEmotes),
+    blockedEmotes: cleanWordList(input.blockedEmotes, MAX_WORDS),
     rememberEmotes: bool(input.rememberEmotes, DEFAULT_SETTINGS.rememberEmotes),
     tabComplete: bool(input.tabComplete, DEFAULT_SETTINGS.tabComplete),
     emotePicker: bool(input.emotePicker, DEFAULT_SETTINGS.emotePicker),
@@ -419,15 +433,16 @@ export function sanitizeSettings(raw: unknown): Settings {
     pickerFolded: cleanWordList(input.pickerFolded),
     pickerTab: pick(input.pickerTab, PICKER_TABS, DEFAULT_SETTINGS.pickerTab),
     recentEmotes: cleanWordList(input.recentEmotes, MAX_RECENT_EMOTES),
-    highlightWords: cleanWordList(input.highlightWords),
+    highlightWords: cleanWordList(input.highlightWords, MAX_WORDS),
     mentionSound: bool(input.mentionSound, DEFAULT_SETTINGS.mentionSound),
     mentionSoundCooldown: clampMentionCooldown(input.mentionSoundCooldown),
     showDeleted: bool(input.showDeleted, DEFAULT_SETTINGS.showDeleted),
     spellCheck: bool(input.spellCheck, DEFAULT_SETTINGS.spellCheck),
-    spellDictionary: cleanWordList(input.spellDictionary),
+    spellDictionary: cleanWordList(input.spellDictionary, MAX_WORDS),
     spellLanguage: sanitizeSpellLanguage(input.spellLanguage),
     channelOverrides: cleanChannelOverrides(input.channelOverrides),
     tts: sanitizeTtsSettings(input.tts),
+    ttsUsage: sanitizeTtsUsage(input.ttsUsage),
   };
 }
 
@@ -450,8 +465,11 @@ export function makeBackup(settings: Settings): SettingsBackup {
   return { zoochattr: 1, savedAt: new Date().toISOString(), settings };
 }
 
-/** Reads a backup file (or a bare settings object). Returns null when it isn't one of ours. */
-export function readBackup(text: string): Settings | null {
+/**
+ * Reads a backup file (or a bare settings object). A setting it doesn't have, because it is older than the setting,
+ * stays as it is in `current`. Returns null when it isn't one of ours.
+ */
+export function readBackup(text: string, current: Settings): Settings | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -461,14 +479,26 @@ export function readBackup(text: string): Settings | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
   if (obj.zoochattr === 1) {
-    return obj.settings && typeof obj.settings === "object" ? sanitizeSettings(obj.settings) : null;
+    return obj.settings && typeof obj.settings === "object" ? overCurrent(obj.settings as Record<string, unknown>, current) : null;
   }
   // A bare settings.json is fine too, but "version" / "mode" / "channels" are in lots of files;
   // insist on keys only ZooChattr writes so a stray package.json can't reset everything.
   const keys = Object.keys(obj);
   const known = keys.filter((k) => k in DEFAULT_SETTINGS && !GENERIC_KEYS.has(k));
   const legacy = typeof obj.fontSize === "string";
-  return known.length >= 2 || (legacy && keys.includes("skin")) ? sanitizeSettings(obj) : null;
+  return known.length >= 2 || (legacy && keys.includes("skin")) ? overCurrent(obj, current) : null;
+}
+
+/**
+ * `saved` over the settings in use. An old file has some settings in an older form (`fontSize`; a history server without
+ * its on/off switch). sanitizeSettings reads that only when today's form is missing, so today's value must not be there.
+ */
+function overCurrent(saved: Record<string, unknown>, current: Settings): Settings {
+  const base: Partial<Settings> = { ...current };
+  if (typeof saved.fontSize === "string" && saved.fontSize in LEGACY_FONT) delete base.textSize;
+  if ("historyServer" in saved) delete base.historyServerOff;
+  const tts = saved.tts && typeof saved.tts === "object" ? { ...current.tts, ...saved.tts } : current.tts;
+  return sanitizeSettings({ ...base, ...saved, tts });
 }
 
 const GENERIC_KEYS = new Set(["version", "mode", "channels", "gridChannels", "focused"]);

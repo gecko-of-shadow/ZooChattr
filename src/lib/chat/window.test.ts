@@ -26,11 +26,27 @@ describe("live chat window", () => {
     expect(visible.some((m) => m.id === "800")).toBe(true);
   });
 
-  it("caps a far read marker so a raid cannot mount the history", () => {
+  it("draws only the usual rows when the read marker is too far back to show", () => {
     const messages = Array.from({ length: 5_000 }, (_, i) => row(String(i)));
-    const visible = liveSlice(messages, 150, "0");
+    const furthest = 5_000 - MAX_LIVE_WINDOW;
+    const visible = liveSlice(messages, 150, String(furthest));
     expect(visible).toHaveLength(MAX_LIVE_WINDOW);
-    expect(visible[0].id).toBe(String(5_000 - MAX_LIVE_WINDOW));
+    expect(visible.some((m) => m.id === String(furthest))).toBe(true);
+    expect(liveSlice(messages, 150, String(furthest - 1))).toHaveLength(150);
+    expect(liveSlice(messages, 150, "0")).toHaveLength(150);
+  });
+
+  it("doesn't search a whole night of chat for the read marker on every new line", () => {
+    let looked = 0;
+    const messages = Array.from({ length: 25_000 }, (_, i) => ({
+      ...row(""),
+      get id() {
+        looked++;
+        return String(i);
+      },
+    }));
+    liveSlice(messages, 120, "0");
+    expect(looked).toBeLessThanOrEqual(MAX_LIVE_WINDOW);
   });
 
   it("paints a paused window without copying the whole snapshot", () => {

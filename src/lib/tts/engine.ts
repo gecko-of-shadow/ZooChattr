@@ -7,6 +7,7 @@ import { resolveChatterVoice, type ChatterVoice } from "./chatterVoices";
 import { formatForTts, SAME_SPEAKER_WINDOW_MS, speakerKey, type PreviousSpeaker } from "./cleaner";
 import { TtsQueue, type TtsUtterance } from "./queue";
 import type { TtsSettings } from "./settings";
+import { formatCharacters } from "./usage";
 import { VoicePool } from "./voices";
 
 export interface TtsEngineDeps {
@@ -17,7 +18,7 @@ export interface TtsEngineDeps {
   player: TtsPlayer;
   /** Stores a changed chatter voice list (a learned user id, or a rename). */
   saveChatterVoices(list: ChatterVoice[]): void;
-  /** Turns TTS off after a key problem. */
+  /** Turns TTS off after a key problem, or at the month's limit. */
   pause(): void;
   notify(text: string, kind: "error" | "warning"): void;
   now?(): number;
@@ -40,7 +41,8 @@ export class TtsEngine {
   private readonly queue = new TtsQueue();
   private busy = false;
   private generation = 0;
-  private playingChannel: string | null = null;
+  /** The line being fetched or spoken. */
+  private playing: TtsUtterance | null = null;
   private previous: PreviousSpeaker | null = null;
   private lastErrorToastAt = Number.NEGATIVE_INFINITY;
   private reservedKey = "";
@@ -60,7 +62,8 @@ export class TtsEngine {
   /** New live lines from IRC. */
   onLive(batch: readonly ChatMessage[]): void {
     const settings = this.deps.settings();
-    if (!settings.enabled || settings.channels.length === 0) return;
+    // Google bills a line that is played at volume 0 like any other, so nothing is sent then, nor kept for later.
+    if (!settings.enabled || settings.volume === 0 || settings.channels.length === 0) return;
     this.syncReserved(settings.chatterVoices);
     const channels = new Set(settings.channels);
     let chosen = settings.chatterVoices;
@@ -88,7 +91,7 @@ export class TtsEngine {
       } else {
         voice = this.pool.voiceFor(key);
       }
-      const utterance: TtsUtterance = { channel: message.channel, speakerKey: key, text, voice };
+      const utterance: TtsUtterance = { id: message.id, login: message.login, channel: message.channel, speakerKey: key, text, voice };
       this.queue.enqueue(utterance, settings.queueMode);
     }
     if (changed) this.deps.saveChatterVoices(chosen);
@@ -98,12 +101,12 @@ export class TtsEngine {
   /** Settings changed: stop what is no longer wanted. */
   onSettings(settings: TtsSettings): void {
     this.syncReserved(settings.chatterVoices);
-    if (!settings.enabled) {
+    if (!settings.enabled || settings.volume === 0) {
       this.stop();
       return;
     }
     const channels = new Set(settings.channels);
-    for (const channel of new Set([this.playingChannel ?? "", ...this.queue.channels()])) {
+    for (const channel of new Set([this.playing?.channel ?? "", ...this.queue.channels()])) {
       if (channel && !channels.has(channel)) this.clearChannel(channel);
     }
   }
@@ -113,17 +116,25 @@ export class TtsEngine {
     this.generation++;
     this.queue.clear();
     this.deps.player.stop();
-    this.playingChannel = null;
+    this.playing = null;
   }
 
   /** Drops one channel's waiting lines and stops it if it is speaking. */
   clearChannel(channel: string): void {
-    this.queue.clearChannel(channel);
-    if (this.playingChannel === channel) {
+    this.removeLines((line) => line.channel === channel);
+  }
+
+  /** Drops the waiting lines that match. If the line being fetched or spoken does, it stops and the next one follows. */
+  removeLines(match: (line: TtsUtterance) => boolean): void {
+    let removed = this.queue.remove(match);
+    if (this.playing && match(this.playing)) {
       this.generation++;
       this.deps.player.stop();
-      this.playingChannel = null;
+      this.playing = null;
+      removed = true;
     }
+    // The writer's name may have gone with the line, so their next one says it again.
+    if (removed) this.previous = null;
   }
 
   /** Forget every chatter's automatic voice (new shuffle). */
@@ -151,7 +162,7 @@ export class TtsEngine {
         const item = this.queue.poll();
         if (!item) return;
         const generation = this.generation;
-        this.playingChannel = item.channel;
+        this.playing = item;
         const settings = this.deps.settings();
         let outcome: TtsOutcome;
         try {
@@ -165,13 +176,13 @@ export class TtsEngine {
         } else if (!this.handleFailure(outcome)) {
           return;
         }
-        if (generation === this.generation) this.playingChannel = null;
+        if (generation === this.generation) this.playing = null;
         // A 429 waits here; lines keep queueing (bounded) meanwhile.
         if (outcome.kind === "rateLimited") await this.sleep(backoffSeconds(outcome.retryAfter) * 1000);
       }
     } finally {
       this.busy = false;
-      this.playingChannel = null;
+      this.playing = null;
     }
   }
 
@@ -200,6 +211,12 @@ export class TtsEngine {
       case "rateLimited":
         this.toastThrottled("Google is rate limiting text to speech. Waiting a moment.");
         return true;
+      case "limitReached":
+        this.pauseWith(
+          `This month's limit of ${formatCharacters(outcome.limit)} characters is reached, so nothing more is sent to Google or billed. ` +
+            "You can change the limit in Settings → Text to speech. TTS paused.",
+        );
+        return false;
     }
   }
 

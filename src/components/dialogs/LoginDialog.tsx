@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
+import { loginCloseAction, type LoginPhase } from "@/components/dialogs/loginClose";
 import { Mascot } from "@/components/mascots/Mascot";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,8 +13,6 @@ import { openExternal } from "@/lib/platform";
 import { AuthError, pollDeviceFlow, startDeviceFlow, type DeviceCode } from "@/lib/twitch/auth";
 import { useChat } from "@/store/chat";
 import { useUi } from "@/store/ui";
-
-type Phase = "idle" | "starting" | "waiting" | "finishing" | "error";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -72,7 +72,7 @@ function ClientIdSetup() {
 export function LoginDialog() {
   const open = useUi((s) => s.loginOpen);
   const clientId = useChat((s) => s.settings.clientId) || config.builtInClientId;
-  const [phase, setPhase] = useState<Phase>("idle");
+  const [phase, setPhase] = useState<LoginPhase>("idle");
   const [code, setCode] = useState<DeviceCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -124,6 +124,8 @@ export function LoginDialog() {
             return;
         }
       } catch (err) {
+        // The box was closed meanwhile: this error isn't about the login it may be busy with now.
+        if (generation.current !== gen) return;
         if (err instanceof AuthError) {
           setPhase("error");
           setError(err.message);
@@ -163,7 +165,15 @@ export function LoginDialog() {
   const remaining = code ? Math.max(0, Math.floor((code.expiresAt - now) / 1000)) : 0;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => useUi.setState({ loginOpen: next })}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        const action = loginCloseAction(phase, details.reason);
+        if (action === "stay") return details.cancel();
+        useUi.setState({ loginOpen: next });
+        if (action === "cancel") toast("Login cancelled", { description: "Nothing changed." });
+      }}
+    >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg">

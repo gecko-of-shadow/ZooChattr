@@ -70,7 +70,7 @@ function RoomChips({ channel }: { channel: string }) {
   if (room.slow) chips.push({ icon: Clock, label: `Slow mode ${room.slow}s` });
   if (!chips.length) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5">
+    <div className="mt-1.5 flex flex-wrap gap-1.5 pr-(--count-room)">
       {chips.map(({ icon: Icon, label }) => (
         <span
           key={label}
@@ -91,7 +91,7 @@ export function LoginPrompt() {
     <div className="min-w-0 flex-1" data-testid="login-prompt">
       <div className="flex w-full flex-wrap items-center gap-3 px-1">
         <Mascot className="size-7 shrink-0" />
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+        <p className="min-w-0 flex-1 pr-(--count-room) text-sm text-muted-foreground">
           You're reading anonymously. Log in with Twitch to chat back.
         </p>
         <Button size="sm" className="h-8" onClick={() => useUi.setState({ loginOpen: true })} disabled={booting}>
@@ -414,6 +414,8 @@ export function Composer({ channel, compact = false }: { channel: string | null;
       setError(null);
       setCompletion(null);
       if (replyTo) clearReplyTarget(channel);
+      // Panes stacked in a narrow window: yours may be scrolled out of sight, and your message with it.
+      document.querySelector(`[data-grid-channel="${CSS.escape(channel)}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (result.error) {
       setError(result.error);
     }
@@ -585,7 +587,7 @@ export function Composer({ channel, compact = false }: { channel: string | null;
       {/* Middle of the bottom bar: fills the space between the view switch and the gear. */}
       <div className="w-full" data-testid="composer-inner">
       {error ? (
-        <div role="alert" className={cn("flex items-start gap-1.5 text-danger-text", compact ? "mb-1 text-[11px]" : "mb-2 text-xs")}>
+        <div role="alert" className={cn("flex items-start gap-1.5 pr-(--count-room) text-danger-text", compact ? "mb-1 text-[11px]" : "mb-2 text-xs")}>
           <CircleAlert className="mt-px size-3.5 shrink-0" />
           {error}
         </div>
@@ -667,7 +669,7 @@ export function Composer({ channel, compact = false }: { channel: string | null;
                     onAdd={() => {
                       const word = spellMenu.span.word;
                       const exists = spellDictionary.some((entry) => entry.toLowerCase() === word.toLowerCase());
-                      if (!exists) chat.updateSettings({ spellDictionary: [...spellDictionary, word] });
+                      if (!exists) chat.saveWordList("spellDictionary", [...spellDictionary, word]);
                       closeSpellMenu();
                     }}
                     onIgnore={() => {

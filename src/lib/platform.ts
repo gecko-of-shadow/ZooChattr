@@ -132,6 +132,14 @@ export async function requestAttention(): Promise<void> {
   await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
 }
 
+/** Whether the window can be seen: not in the tray, not minimized. Changes come as the "window-seen" event. */
+export async function windowSeen(): Promise<boolean> {
+  if (!isTauri) return true;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const current = getCurrentWindow();
+  return (await current.isVisible()) && !(await current.isMinimized());
+}
+
 export async function openExternal(url: string): Promise<void> {
   if (isTauri) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
@@ -260,7 +268,9 @@ export type TtsOutcome =
   | { kind: "noKey" }
   | { kind: "unauthorized"; status: number; detail: string; reason?: string | null }
   | { kind: "rateLimited"; retryAfter?: number | null }
-  | { kind: "error"; status?: number | null; detail: string; reason?: string | null };
+  | { kind: "error"; status?: number | null; detail: string; reason?: string | null }
+  /** Not from Rust: the month's limit held it back, so nothing was sent (`chat.speak`). */
+  | { kind: "limitReached"; limit: number };
 
 const NOT_DESKTOP: TtsOutcome = { kind: "error", status: null, detail: "Text to speech needs the desktop app" };
 

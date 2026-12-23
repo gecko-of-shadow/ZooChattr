@@ -2,7 +2,10 @@ import { toast } from "sonner";
 import { config } from "@/lib/config";
 import { rememberUsers, type ActiveUser } from "@/lib/chat/activeUsers";
 import { historyBoundary, isHistoryBoundary, sanitizeHistory, trimLiveBuffer } from "@/lib/chat/history";
+import { isUsableTime } from "@/lib/chat/messageTime";
+import { forgetNotSent, sayNotSent } from "@/lib/chat/notSent";
 import {
+  GAP_OVERLAP_MS,
   HistoryServerError,
   OVERLAP_MS,
   activeHistoryServer,
@@ -23,6 +26,7 @@ import { IrcConnection, type ConnectionDetail, type ConnectionStatus } from "@/l
 import { channelFromParam, type IrcMessage } from "@/lib/irc/parser";
 import * as platform from "@/lib/platform";
 import { startTts, ttsEngine } from "@/lib/tts/live";
+import { addUsage, KEY_CHECK_TEXT, sentCharacters, usageMonth } from "@/lib/tts/usage";
 import { fetchLatestRelease, inVerifyMode, installUpdate, isNewerVersion, setVerifyMode } from "@/lib/updates";
 import { refreshSession, revokeToken, validateToken, withAnswer, type Session } from "@/lib/twitch/auth";
 import {
@@ -51,6 +55,7 @@ import type { Badge, ChatMessage } from "@/lib/twitch/types";
 import { newChannelView, useChat, type ChannelView } from "@/store/chat";
 import {
   DEFAULT_SETTINGS,
+  MAX_WORDS,
   NOT_SAVED_NOTE,
   fitGridToView,
   focusOnGrid,
@@ -77,10 +82,26 @@ const EMOTE_RELOAD_GAP_MS = 5 * 60_000;
 export const EMOTE_RETRY_GAP_MS = 2 * 60_000;
 const EMOTE_RETRY_MAX_GAP_MS = 30 * 60_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
+/** How long showing chat waits for a login that's being checked or renewed. A check itself gives up after 10 s. */
+const LOGIN_WAIT_MS = 8_000;
+/** How soon a login that Twitch won't take, or that can't be renewed now, is tried again. */
+const LOGIN_RETRY_MS = 15_000;
+/** A login refused this soon after a renewal isn't renewed again: the next token would fare no better. */
+const RENEW_GAP_MS = 60_000;
 /** How often a busy channel appends the lines still only in memory. */
 export const HISTORY_FLUSH_MS = 30_000;
 /** How often lines older than 48 hours are dropped from the saved logs while the app stays open. */
 export const HISTORY_TRIM_MS = 6 * 60 * 60_000;
+/** A PC clock further than this past Twitch's newest line may be wrong, so nothing is dropped by it. */
+const TRIM_CLOCK_MARGIN_MS = 24 * 60 * 60_000;
+/** How long after the rejoin chat missed during a drop is asked for. The history service has the last lines by then. */
+const GAP_FILL_DELAY_MS = 5_000;
+/** A connection that keeps dropping doesn't ask more often than this. */
+const GAP_FILL_EVERY_MS = 60_000;
+/** A line said just now can be in the answer before it arrives here. Given this long, it isn't taken for missed. */
+const GAP_SETTLE_MS = 1_000;
+/** How long the month's count of spoken characters may wait for its save. It changes with every line read. */
+export const TTS_USAGE_SAVE_MS = 60_000;
 const UPDATE_CHECK_GAP_MS = 6 * 60 * 60_000;
 /** Twitch message ids remembered per channel to drop a live line that already came in. */
 const SEEN_IDS_PER_CHANNEL = 2000;
@@ -98,6 +119,12 @@ export interface ActionResult {
   error?: string;
 }
 
+/** The lines of a channel being left, and which of them are in its log already. */
+interface LeftLines {
+  messages: ChatMessage[];
+  saved: WeakSet<ChatMessage>;
+}
+
 /**
  * What came back for one channel: lines (null when nothing could be asked), where they came from, and why
  * your own history server failed, if it did (the public service may still have filled in).
@@ -108,6 +135,9 @@ interface ServerFill {
   source: FillSource;
   error?: unknown;
 }
+
+/** What a moderator's removal goes by. The chat list and the speech queue both know these. */
+type RemovableLine = Pick<ChatMessage, "id" | "channel" | "login">;
 
 const get = useChat.getState;
 const set = useChat.setState;
@@ -148,9 +178,12 @@ class ChatController {
   private queue: ChatMessage[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private saving = false;
+  /** Settles when the running save, and whatever it still has to write, is done. */
+  private savingDone: Promise<void> = Promise.resolve();
   private saveDirty = false;
   private savesBlocked = false;
   private saveErrorShown = false;
+  private ttsUsageTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSends: PendingSend[] = [];
   private sentLog: number[] = [];
   /** Recent chatters per channel, newest first. Not in the store, so a new line does not redraw the message box. */
@@ -165,8 +198,24 @@ class ChatController {
   private emoteRetries = new Map<string, { tries: number; at: number }>();
   private refreshing: Promise<Session | null> | null = null;
   private recoveringAuth = false;
+  /** Twitch took too long over the login: until it answers, nothing that shows chat waits for it. */
+  private loginSlow = false;
+  private renewedAt = 0;
+  /** The token Twitch refused last. Reading goes on without a login until there's another token. */
+  private refusedToken: string | null = null;
+  /** The token the read connection logged in with. Null: it reads without a login. */
+  private readToken: string | null = null;
+  private loginRetry: ReturnType<typeof setTimeout> | null = null;
   private everConnected = false;
   private dropAnnounced = false;
+  /** Channels that missed chat while the connection was down: the time of the newest line from before that. */
+  private gaps = new Map<string, number>();
+  private gapTimer: ReturnType<typeof setTimeout> | null = null;
+  private gapsAskedAt = 0;
+  /** Channels whose gap got no answer once. The second time, the chat says that lines are missing. */
+  private gapsFailed = new Set<string>();
+  /** Whether there was a read token for your history server when it was last needed. */
+  private hasHistoryToken = false;
   private booted = false;
   /** Settings popout window: preferences UI only — no IRC / chat joins. */
   private settingsUiOnly = false;
@@ -183,9 +232,15 @@ class ChatController {
   private historyFlushTimer: ReturnType<typeof setInterval> | null = null;
   /** 0: not yet since the start, so the first flush also trims. */
   private historyTrimmedAt = 0;
+  /** Newest time Twitch put on a live line in this run. 0: none yet. */
+  private twitchTime = 0;
   private historyWriting = new Map<string, Promise<void>>();
   private exitFlushListening = false;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
+  /** False while the window is in the tray or minimized. No chat is on screen then. */
+  private windowSeen = true;
+  /** Chats that were on screen when the window went away: their divider stays when you open one alone. */
+  private leftWithWindow = new Set<string>();
   /** Live dots / follows refresh; paused while the window is hidden. */
   private liveTimer: ReturnType<typeof setInterval> | null = null;
   private livePollSoon: ReturnType<typeof setTimeout> | null = null;
@@ -202,8 +257,14 @@ class ChatController {
       url: config.ircUrl,
       name: "read",
       getCredentials: async () => {
-        const session = this.session ? await this.freshSession() : null;
-        return session ? { nick: session.login, pass: `oauth:${session.accessToken}` } : { nick: anonymousNick() };
+        this.readToken = null;
+        const session = this.session ? await this.loginInTime(this.freshSession()) : null;
+        // Chat can be read without a login, so one that Twitch won't take now must not get in the way.
+        if (!session || session.expiresAt <= Date.now() || session.accessToken === this.refusedToken) {
+          return { nick: anonymousNick() };
+        }
+        this.readToken = session.accessToken;
+        return { nick: session.login, pass: `oauth:${session.accessToken}` };
       },
       onMessage: (message) => this.onReadMessage(message),
       onStatus: (status, detail) => this.onReadStatus(status, detail),
@@ -231,6 +292,7 @@ class ChatController {
     if (!inVerifyMode() && !this.savesBlocked) void platform.setLaunchAtLogin(settings.startOnLogin).catch(() => undefined);
     emoteRegistry.setPrefs(emotePrefsFrom(settings));
     startTts({
+      speak: (text, voice, rate) => this.speak(text, voice, rate),
       saveChatterVoices: (chatterVoices) => this.updateSettings((s) => ({ tts: { ...s.tts, chatterVoices } })),
       pause: () => this.updateSettings((s) => ({ tts: { ...s.tts, enabled: false } })),
     });
@@ -255,7 +317,7 @@ class ChatController {
       return null;
     });
     if (stored) {
-      const session = await this.revalidate(stored);
+      const session = await this.loginInTime(this.revalidate(stored));
       if (session) this.setSession(session, true);
       else {
         this.setSession(null);
@@ -284,10 +346,10 @@ class ChatController {
       this.write?.retryNow();
     });
     window.addEventListener("beforeunload", () => {
-      void this.flushSavedHistory();
+      void this.saveBeforeExit();
     });
     window.addEventListener("pagehide", () => {
-      void this.flushSavedHistory();
+      void this.saveBeforeExit();
     });
     void this.listenForExitFlush();
     setInterval(() => this.tick(), 5_000);
@@ -401,13 +463,13 @@ class ChatController {
       if (this.session) await this.logout("Logged out from Settings.");
       return;
     }
-    if (!this.session || this.session.accessToken !== stored.accessToken) {
-      const session = await this.revalidate(stored);
-      if (session) {
-        this.setSession(session, true);
-        this.startWrite();
-        this.armFollows();
-      }
+    // A login in use that differs is the newer one: renewed or just logged in, but not saved.
+    if (this.session) return;
+    const session = await this.revalidate(stored);
+    this.setSession(session, true);
+    if (session) {
+      this.startWrite();
+      this.armFollows();
     }
   }
 
@@ -459,21 +521,42 @@ class ChatController {
     }
   }
 
-  /** Validates a stored session; refreshes it if Twitch says it expired. Keeps it when offline. */
-  private async revalidate(session: Session): Promise<Session | null> {
+  /** Takes a stored login into use and checks it; renews it if Twitch says it expired. Keeps it when offline. */
+  private async revalidate(stored: Session): Promise<Session | null> {
+    // In use from the start, so its renewal is the one everybody waits for, and a late answer is still saved and used.
+    this.session = stored;
     try {
-      const info = await validateToken(session.accessToken);
-      if (info) return withAnswer(session, info);
-      const refreshed = await refreshSession(session);
-      if (refreshed) {
-        await this.persistSession(refreshed);
-        return refreshed;
+      const info = await validateToken(stored.accessToken);
+      if (this.session?.accessToken !== stored.accessToken) return this.session;
+      if (info) {
+        this.setSession(withAnswer(stored, info));
+      } else if (await this.refreshOnce()) {
+        // Saved first, then asked: the account may have been renamed since, and the renewal doesn't say so.
+        await this.validateHourly();
+      } else {
+        await platform.clearSession().catch(() => undefined);
+        return null;
       }
-      await platform.clearSession().catch(() => undefined);
-      return null;
     } catch {
-      return session;
+      // Offline, or the login service is down.
     }
+    return this.session;
+  }
+
+  /**
+   * The login once `work` is done with it, or as it is after 8 seconds: chat can be read without one, so showing chat
+   * doesn't wait longer. The work itself goes on, and a late answer is still saved and used.
+   */
+  private async loginInTime(work: Promise<Session | null>): Promise<Session | null> {
+    if (this.loginSlow) return this.session;
+    const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), LOGIN_WAIT_MS));
+    const session = await Promise.race([work, late]);
+    if (session !== "late") return session;
+    this.loginSlow = true;
+    void work.finally(() => {
+      this.loginSlow = false;
+    });
+    return this.session;
   }
 
   /**
@@ -493,7 +576,10 @@ class ChatController {
           if (!next) return null;
           const remembered = await this.persistSession(next);
           if (replaced()) return this.session;
+          this.renewedAt = Date.now();
           this.setSession(next, remembered);
+          // Badges and pictures were refused along with it: ask for them again.
+          if (this.refusedToken === accessToken) this.loadBadgesAndProfiles();
           return next;
         })
         .finally(() => {
@@ -517,33 +603,66 @@ class ChatController {
     }
   }
 
+  /**
+   * Twitch refused the login: renews it. While that's no help (the login service is down, or chat refuses a login that
+   * was only just renewed), reading goes on without it and the login is tried again every 15 seconds.
+   */
   private async recoverAuth(): Promise<void> {
-    if (this.recoveringAuth) return;
-    if (!this.session) {
-      setTimeout(() => this.read.restart("Retrying anonymously"), 5_000);
+    if (this.recoveringAuth) {
+      // The renewal under way may end without reconnecting, if you log out meanwhile. When it helps, it ends this timer.
+      this.retryLogin("Retrying login", LOGIN_RETRY_MS);
       return;
     }
+    if (!this.session) {
+      this.retryLogin("Retrying anonymously", 5_000);
+      return;
+    }
+    const { accessToken } = this.session;
+    this.refusedToken = accessToken;
     this.recoveringAuth = true;
-    try {
-      let next: Session | null | undefined;
-      try {
-        next = await this.refreshOnce();
-      } catch {
-        next = undefined;
+    // Only a read connection that tried this token. One that Twitch refuses without a login waits for the timer.
+    const readWithout = () => {
+      if (this.readToken === accessToken && this.read.status !== "connected") {
+        this.read.restart("Reading without your login for now");
       }
+    };
+    const slow = setTimeout(readWithout, this.loginSlow ? 0 : LOGIN_WAIT_MS);
+    try {
+      // The distance either way, so a clock that was set back can't hold off renewals.
+      const justRenewed = Math.abs(Date.now() - this.renewedAt) < RENEW_GAP_MS;
+      const next = justRenewed ? undefined : await this.refreshOnce().catch(() => undefined);
       if (next) {
-        this.read.restart("Logged back in");
-        this.write?.restart("Logged back in");
+        this.cancelLoginRetry();
+        this.reconnect("Logged back in");
       } else if (next === null) {
         await this.logout("Twitch rejected your saved login, so ZooChattr switched to anonymous reading. Log in again to chat.");
       } else {
-        setTimeout(() => {
-          this.read.restart("Retrying login");
-          this.write?.restart("Retrying login");
-        }, 15_000);
+        readWithout();
+        this.retryLogin("Retrying login", LOGIN_RETRY_MS);
       }
     } finally {
+      clearTimeout(slow);
       this.recoveringAuth = false;
+    }
+  }
+
+  /** One timer for all refusals together, or every one of them would start tries of its own. */
+  private retryLogin(reason: string, ms: number): void {
+    this.loginRetry ??= setTimeout(() => {
+      this.loginRetry = null;
+      this.reconnect(reason);
+    }, ms);
+  }
+
+  private cancelLoginRetry(): void {
+    if (this.loginRetry) clearTimeout(this.loginRetry);
+    this.loginRetry = null;
+  }
+
+  /** Connects what isn't connected. What works stays: a connection outlives its token, and dropping it loses lines. */
+  private reconnect(reason: string): void {
+    for (const connection of [this.read, this.write]) {
+      if (connection && connection.status !== "connected") connection.restart(reason);
     }
   }
 
@@ -571,13 +690,10 @@ class ChatController {
     const remembered = await this.persistSession(session);
     if (this.session?.accessToken !== session.accessToken) return;
     this.setSession(this.session, remembered);
+    this.cancelLoginRetry();
     this.read.restart("Logging in");
     this.startWrite();
-    void this.loadGlobalBadges();
-    void this.loadProfiles(get().settings.channels);
-    for (const channel of Object.values(get().channels)) {
-      if (channel.roomId) void this.loadChannelBadges(channel.login, channel.roomId);
-    }
+    this.loadBadgesAndProfiles();
     this.armFollows();
     toast.success(`Logged in as ${session.login}`, { description: "Your messages go out as you now." });
   }
@@ -587,15 +703,19 @@ class ChatController {
     if (this.settingsUiOnly) {
       // Settings never holds tokens — clear the keyring and tell main to drop its session.
       if (get().auth.status !== "logged_in" && !session) return;
+      const failure = await this.deleteSavedLogin();
+      if (failure) {
+        toast.error("Couldn't log out", { description: `${failure} You're still logged in. Try again.` });
+        return;
+      }
       this.setSession(null);
-      await platform.clearSession().catch(() => undefined);
-      void this.broadcastSessionChanged();
       if (reason) toast.warning(reason);
       else toast("Logged out", { description: "Still reading chat anonymously." });
       return;
     }
     if (!session) return;
     this.setSession(null);
+    this.cancelLoginRetry();
     this.armFollows();
     this.stopWrite();
     for (const pending of this.pendingSends) clearTimeout(pending.timer);
@@ -607,13 +727,29 @@ class ChatController {
       channels: Object.fromEntries(Object.entries(s.channels).map(([k, c]) => [k, { ...c, me: undefined }])),
     }));
     this.read.restart("Switching to anonymous reading");
-    await platform.clearSession().catch(() => undefined);
-    void this.broadcastSessionChanged();
+    const failure = await this.deleteSavedLogin();
     if (reason) toast.warning(reason);
     else {
       void revokeToken(session.clientId, session.accessToken);
-      toast("Logged out", { description: "Still reading chat anonymously." });
+      if (!failure) toast("Logged out", { description: "Still reading chat anonymously." });
+      else {
+        toast.warning("Logged out, but your saved login couldn't be removed", {
+          description: `${failure} ZooChattr may log you in again at the next start. If it does, log out again.`,
+        });
+      }
     }
+  }
+
+  /** Null when it's gone, else what the credential store said. */
+  private async deleteSavedLogin(): Promise<string | null> {
+    try {
+      await platform.clearSession();
+    } catch (err) {
+      return `${get().appInfo?.tokenStore ?? "The credential store"} said: ${errorText(err)}.`;
+    }
+    // Only now: a window that hears this and still finds the saved login would log in with it again.
+    void this.broadcastSessionChanged();
+    return null;
   }
 
   // ---------------------------------------------------------------- connections
@@ -655,6 +791,7 @@ class ChatController {
   private onReadStatus(status: ConnectionStatus, detail: ConnectionDetail): void {
     set({ read: { status, detail, since: Date.now() } });
     if (status === "connected") {
+      if (this.everConnected) this.noteGaps();
       const now = Date.now();
       set((s) => ({
         channels: Object.fromEntries(
@@ -662,7 +799,11 @@ class ChatController {
         ),
       }));
       if (this.dropAnnounced) {
-        this.enqueue(systemMessage(ALL_CHANNELS, "Reconnected. Anything said while ZooChattr was offline was missed.", "success"));
+        // What was said meanwhile comes in a few seconds when there is a service to ask.
+        const { settings } = get();
+        const hasService = settings.publicRecentMessages || (this.hasHistoryToken && !!activeHistoryServer(settings));
+        const missed = settings.rememberChatHistory && hasService ? "" : " Anything said while ZooChattr was offline was missed.";
+        this.enqueue(systemMessage(ALL_CHANNELS, `Reconnected.${missed}`, "success"));
         this.dropAnnounced = false;
       }
       this.everConnected = true;
@@ -677,6 +818,14 @@ class ChatController {
   }
 
   private onReadMessage(message: IrcMessage): void {
+    // The tag itself: a line without one gets the PC clock's time, and that clock is what this is there to check.
+    const sentAt = Number(message.tags["tmi-sent-ts"]);
+    if (isUsableTime(sentAt) && sentAt > this.twitchTime) {
+      this.twitchTime = sentAt;
+      // Chat cleared "after" a line that comes in now: the PC clock ran ahead then. Left like that, it would keep new
+      // chat from being filled in until that time comes.
+      if (sentAt + OVERLAP_MS < get().settings.historyClearedAt) this.updateSettings({ historyClearedAt: sentAt });
+    }
     const self = this.session?.login;
     switch (message.command) {
       case "PRIVMSG": {
@@ -740,6 +889,7 @@ class ChatController {
       status: state.roomId ? "joined" : c.status,
       error: state.roomId ? undefined : c.error,
     }));
+    if (nowJoined && this.gaps.has(channel)) this.armGapFill();
     if (state.roomId && (nowJoined || roomChanged)) {
       const lastLoad = this.emoteLoadedAt.get(channel) ?? 0;
       // Retry right away when a previous download failed (don't remember a blip as "no emotes").
@@ -779,6 +929,7 @@ class ChatController {
     const target = message.params[1]?.toLowerCase();
     if (!get().channels[channel]) return;
     if (!target) {
+      this.stopReading((m) => m.channel === channel);
       this.enqueue(systemMessage(channel, "A moderator cleared the chat."));
       return;
     }
@@ -861,6 +1012,7 @@ class ChatController {
       state: "sending",
       timer: setTimeout(() => this.expirePending(id), 10_000),
     });
+    this.patchChannel(channel, (c) => ({ ...c, sent: (c.sent ?? 0) + 1 }));
     return { ok: true };
   }
 
@@ -935,6 +1087,7 @@ class ChatController {
       if (message.id.startsWith("send-") && message.text === echo.text) matchId = message.id;
     }
     if (!matchId) return false;
+    forgetNotSent(matchId);
     this.replaceMessage(echo.channel, matchId, () => echo);
     return true;
   }
@@ -952,7 +1105,17 @@ class ChatController {
     const [pending] = this.pendingSends.splice(index, 1);
     clearTimeout(pending.timer);
     this.replaceMessage(channel, pending.id, (m) => ({ ...m, pending: "failed", failReason: reason }));
+    sayNotSent(pending.id, channel, reason, () => this.windowSeen);
     return true;
+  }
+
+  /** A fill brought Twitch's copy of this message. */
+  private forgetPending(id: string): void {
+    this.pendingSends = this.pendingSends.filter((pending) => {
+      if (pending.id === id) clearTimeout(pending.timer);
+      return pending.id !== id;
+    });
+    forgetNotSent(id);
   }
 
   private expirePending(id: string): void {
@@ -960,11 +1123,9 @@ class ChatController {
     if (index < 0) return;
     const [pending] = this.pendingSends.splice(index, 1);
     if (pending.state === "sending") {
-      this.replaceMessage(pending.channel, id, (m) => ({
-        ...m,
-        pending: "failed",
-        failReason: "Twitch never confirmed this message, so it probably wasn't sent.",
-      }));
+      const failReason = "Twitch never confirmed this message, so it probably wasn't sent.";
+      this.replaceMessage(pending.channel, id, (m) => ({ ...m, pending: "failed", failReason }));
+      sayNotSent(id, pending.channel, failReason, () => this.windowSeen);
     }
   }
 
@@ -979,7 +1140,8 @@ class ChatController {
     if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(), 80);
   }
 
-  private flush(): void {
+  /** Shows the waiting lines and reads them aloud, except the `removed` ones: those are only shown. */
+  private flush(removed?: (message: RemovableLine) => boolean): void {
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     if (!this.queue.length) return;
@@ -991,7 +1153,7 @@ class ChatController {
       void platform.requestAttention().catch(() => undefined);
     }
     this.maybeMentionSound(batch);
-    ttsEngine()?.onLive(batch);
+    ttsEngine()?.onLive(removed ? batch.filter((m) => !removed(m)) : batch);
 
     const noted = new Map<string, ChatMessage[]>();
     set((state) => {
@@ -1011,7 +1173,7 @@ class ChatController {
         }
         if (!state.channels[message.channel]) continue;
         add(message.channel, message);
-        const visible = channelOnScreen(mode, focused, state.settings.gridChannels, message.channel);
+        const visible = this.windowSeen && channelOnScreen(mode, focused, state.settings.gridChannels, message.channel);
         const countable = message.kind === "chat" || message.kind === "action" || message.kind === "event";
         if (!visible && countable && !message.self) {
           const c = counts.get(message.channel) ?? { unread: 0, mentions: 0 };
@@ -1082,14 +1244,22 @@ class ChatController {
       changed = true;
       const next = list.slice();
       next[index] = update(list[index]);
-      return { channels: { ...state.channels, [channel]: { ...view, messages: next } } };
+      // Twitch's copy of your own message has another id. A divider under it stays.
+      const readMarker = view.readMarker === id ? next[index].id : view.readMarker;
+      return { channels: { ...state.channels, [channel]: { ...view, messages: next, readMarker } } };
     });
     // A pending row is stripped before it hits disk. The echo has to be written too.
     if (changed) this.scheduleHistorySave(channel);
   }
 
-  private markDeleted(channel: string, match: (message: ChatMessage) => boolean, newestOnly = false): void {
-    this.flush();
+  /** A moderator removed these lines: no longer read them aloud, not even those that weren't shown yet. */
+  private stopReading(removed: (message: RemovableLine) => boolean): void {
+    ttsEngine()?.removeLines(removed);
+    this.flush(removed);
+  }
+
+  private markDeleted(channel: string, match: (message: RemovableLine) => boolean, newestOnly = false): void {
+    this.stopReading((m) => m.channel === channel && match(m));
     let changed = false;
     set((state) => {
       const view = state.channels[channel];
@@ -1176,9 +1346,16 @@ class ChatController {
       return p.channel !== name;
     });
     this.flush();
+    const view = get().channels[name];
+    // Handed over here: the view is gone by the time the write gets its turn.
+    if (view && get().settings.rememberChatHistory) {
+      void this.appendUnsaved(name, { messages: view.messages, saved: this.historyOnDisk.get(name) ?? new WeakSet() });
+    }
     this.dropHistoryChannel(name);
     this.chatterLists.delete(name);
     this.seenIds.delete(name);
+    this.gaps.delete(name);
+    this.gapsFailed.delete(name);
     clearReplyTarget(name);
     set((s) => {
       const channels = { ...s.channels };
@@ -1328,6 +1505,35 @@ class ChatController {
     this.updateSettings({ focused: null });
   }
 
+  private onScreen(channel: string): boolean {
+    const { mode, focused, gridChannels } = get().settings;
+    return this.windowSeen && channelOnScreen(mode, focused, gridChannels, channel);
+  }
+
+  /**
+   * The window went to the tray or was minimized (false), or is back (true). Rust tells it, because the page still
+   * counts as visible then. While it's away every chat counts unread lines; back again, the ones on screen are read
+   * and their divider is where you left.
+   */
+  setWindowSeen(seen: boolean): void {
+    if (seen === this.windowSeen) return;
+    this.flush();
+    this.windowSeen = seen;
+    const { channels, settings } = get();
+    const { mode, focused, gridChannels } = settings;
+    const onScreen = Object.keys(channels).filter((name) => channelOnScreen(mode, focused, gridChannels, name));
+    if (!seen) this.leftWithWindow = new Set(onScreen);
+    for (const name of onScreen) {
+      this.patchChannel(name, (c) => {
+        const last = c.messages.at(-1)?.id;
+        if (!seen) return { ...c, readMarker: last };
+        // Nothing new: the divider would only appear above the next line, which you do see come in.
+        return { ...c, unread: 0, mentions: 0, readMarker: c.readMarker === last ? undefined : c.readMarker };
+      });
+    }
+    if (seen) this.onVisible();
+  }
+
   /** Remembers where the user stopped reading the channel they're leaving. */
   private markRead(leaving: string | null, entering: string | null): void {
     const { mode } = get().settings;
@@ -1349,7 +1555,7 @@ class ChatController {
   focus(name: string): void {
     const settings = get().settings;
     const fromGrid = settings.mode === "grid";
-    const wasOnGrid = fromGrid && settings.gridChannels.includes(name);
+    const wasOnGrid = fromGrid && settings.gridChannels.includes(name) && !this.leftWithWindow.delete(name);
     this.markRead(settings.focused, name);
     this.updateSettings({ mode: "focused", focused: name });
     this.patchChannel(name, (c) => ({
@@ -1458,12 +1664,67 @@ class ChatController {
     void this.persistSettings();
   }
 
+  /** Saves a word list from Settings or the message box. Words past the limit aren't kept, so it names them. */
+  saveWordList(setting: "highlightWords" | "blockedEmotes" | "spellDictionary", words: string[]): void {
+    this.updateSettings({ [setting]: words.slice(0, MAX_WORDS) });
+    const left = words.slice(MAX_WORDS);
+    if (!left.length) return;
+    const list = { highlightWords: "list of highlight words", blockedEmotes: "list of blocked emotes", spellDictionary: "dictionary" }[setting];
+    const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
+    toast.warning(`Your ${list} is full`, {
+      description: `It holds ${MAX_WORDS} words. Not saved: ${left.slice(0, 3).join(", ")}${more}. Remove some words in Settings to make room.`,
+    });
+  }
+
   /** The speaker button on a chat's header: read this chat aloud, or stop. */
   toggleTtsChannel(name: string): void {
     this.updateSettings((s) => {
       const on = s.tts.channels.includes(name);
       return { tts: { ...s.tts, channels: on ? s.tts.channels.filter((c) => c !== name) : [...s.tts.channels, name] } };
     });
+  }
+
+  /** Has Google speak `text` with the saved key: chat lines, and the samples in Settings. */
+  async speak(text: string, voice: string, rate: number): Promise<platform.TtsOutcome> {
+    const refused = this.spendSpeech(text);
+    if (refused) return refused;
+    let sent = false;
+    try {
+      const outcome = await platform.ttsSpeak(text, voice, rate);
+      sent = outcome.kind !== "noKey";
+      return outcome;
+    } finally {
+      // Without a key, or when the credential store fails, nothing left this PC.
+      if (!sent) this.countSpeech(-sentCharacters(text));
+    }
+  }
+
+  /** Checks a Google key, which speaks a few words, and saves it when Google accepts it. */
+  async checkTtsKey(key: string): Promise<platform.TtsOutcome> {
+    return this.spendSpeech(KEY_CHECK_TEXT) ?? platform.ttsKeyCheck(key);
+  }
+
+  /**
+   * Everything that goes to Google passes here first: held back when it would go over the month's limit, else counted.
+   * Counted before it is sent, so that neither a quit nor a lost answer can hide it.
+   */
+  private spendSpeech(text: string): platform.TtsOutcome | null {
+    const { tts, ttsUsage } = get().settings;
+    const characters = sentCharacters(text);
+    const used = ttsUsage[usageMonth()] ?? 0;
+    if (tts.monthlyLimit > 0 && used + characters > tts.monthlyLimit) return { kind: "limitReached", limit: tts.monthlyLimit };
+    this.countSpeech(characters);
+    return null;
+  }
+
+  /** The count changes with every line read, so its save waits a while. Any other save, and quitting, takes it along. */
+  private countSpeech(characters: number): void {
+    set((s) => ({ settings: { ...s.settings, ttsUsage: addUsage(s.settings.ttsUsage, usageMonth(), characters) } }));
+    this.saveDirty = true;
+    this.ttsUsageTimer ??= setTimeout(() => {
+      this.ttsUsageTimer = null;
+      void this.persistSettings();
+    }, TTS_USAGE_SAVE_MS);
   }
 
   /** Wipe every saved chat log (Settings → Storage). */
@@ -1476,7 +1737,15 @@ class ChatController {
     toast("Chat history cleared", { description: "Saved logs for every channel are gone." });
   }
 
+  /** Chat up to now stays away: it isn't asked for or filled in again. */
+  private rememberClear(): void {
+    // Lines have Twitch's time: with a PC clock that is behind, the last ones would seem to come after the clear.
+    const shown = Object.values(get().channels).map((view) => newestTwitchTime(view.messages) ?? 0);
+    this.updateSettings((s) => ({ historyClearedAt: Math.max(s.historyClearedAt, Date.now(), this.twitchTime, ...shown) }));
+  }
+
   private forgetShownHistory(): void {
+    this.rememberClear();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
     set((state) => ({
@@ -1495,6 +1764,9 @@ class ChatController {
         delete next.focused;
         delete next.mode;
         delete next.version;
+        // A backup from before you cleared the chat doesn't bring it back.
+        next.historyClearedAt = Math.max(current.historyClearedAt, source.historyClearedAt);
+        delete next.ttsUsage;
         // Keep the view pointing at a channel we actually have, and the pins within the (possibly new) view size.
         // Same view size: a pane emptied on purpose stays empty.
         const slots = next.gridSlots ?? current.gridSlots;
@@ -1534,8 +1806,12 @@ class ChatController {
   }
 
   /** Saves right away (so closing the window can't lose a change), one write at a time, latest state wins. */
-  private async persistSettings(): Promise<void> {
-    if (this.saving || this.savesBlocked) return;
+  private persistSettings(): Promise<void> {
+    if (!this.saving && !this.savesBlocked) this.savingDone = this.writeSettings();
+    return this.savingDone;
+  }
+
+  private async writeSettings(): Promise<void> {
     this.saving = true;
     try {
       while (this.saveDirty) {
@@ -1624,6 +1900,8 @@ class ChatController {
     await Promise.all(
       channels.map(async (channel) => {
         try {
+          // Left and added again at once: its last lines may still be on their way to the log.
+          await this.historyWriting.get(channel);
           const raw = await platform.loadChatHistory(channel);
           const history = sanitizeHistory(raw);
           if (!history.length) return;
@@ -1688,10 +1966,61 @@ class ChatController {
   }
 
   /**
-   * Asks for each channel's lines since the newest saved one: your own history server (Settings → History server)
-   * when it has a read token and records the channel, else the public recent-messages service when allowed.
+   * The connection is back. Nothing has come in since the drop, so each channel's newest line is the last from before
+   * it. A gap that isn't filled in yet keeps its earlier start.
    */
-  private async fetchServerHistory(channels: string[]): Promise<ServerFill[]> {
+  private noteGaps(): void {
+    this.flush();
+    this.gapsFailed.clear();
+    for (const { login, messages } of Object.values(get().channels)) {
+      if (!this.gaps.has(login)) this.gaps.set(login, newestTwitchTime(messages) ?? this.twitchTime);
+    }
+  }
+
+  private armGapFill(): void {
+    if (this.gapTimer) clearTimeout(this.gapTimer);
+    // Either way round: a clock that was put back leaves the last time in the future.
+    const sinceLast = Math.abs(Date.now() - this.gapsAskedAt);
+    this.gapTimer = setTimeout(() => void this.fillGaps(), Math.max(GAP_FILL_DELAY_MS, GAP_FILL_EVERY_MS - sinceLast));
+  }
+
+  /** Fills in what each channel missed while the connection was down. */
+  private async fillGaps(): Promise<void> {
+    this.gapTimer = null;
+    // Down again, or not joined yet: the next rejoin comes back here.
+    if (this.read.status !== "connected") return;
+    const gaps = new Map([...this.gaps].filter(([channel]) => get().channels[channel]?.status === "joined"));
+    if (!gaps.size) return;
+    // Before asking: a drop from now on is a new gap.
+    for (const channel of gaps.keys()) this.gaps.delete(channel);
+    this.gapsAskedAt = Date.now();
+    const fills = await this.fetchServerHistory([...gaps.keys()], gaps);
+    for (const { channel, result } of fills) {
+      if (result) this.gapsFailed.delete(channel);
+      if (result || !get().channels[channel]) continue;
+      // No answer: this part is asked for once more in a minute, and then only after the next drop.
+      this.gaps.set(channel, gaps.get(channel) ?? 0);
+      if (this.gapsFailed.has(channel)) {
+        this.enqueue(systemMessage(channel, "Couldn't fill in what was said while ZooChattr was offline.", "warn"));
+      } else {
+        this.gapsFailed.add(channel);
+        this.armGapFill();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, GAP_SETTLE_MS));
+    // One channel at a time: after a long gap nine busy ones together would hold up the window for over a second.
+    for (const fill of fills) {
+      this.applyServerHistory([fill], gaps);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  /**
+   * Asks for each channel's lines since the newest saved one (or since you cleared the chat): your own history server
+   * (Settings → History server) when it has a read token and records the channel, else the public recent-messages
+   * service when allowed. `gaps`: where to start instead, for chat missed in this session.
+   */
+  private async fetchServerHistory(channels: string[], gaps?: ReadonlyMap<string, number>): Promise<ServerFill[]> {
     const settings = get().settings;
     if (!settings.rememberChatHistory || !channels.length) return [];
     const server = activeHistoryServer(settings);
@@ -1706,11 +2035,14 @@ class ChatController {
     // don't ask it and don't warn at every start (not even when the credential store can't be read).
     const ownProblem = token instanceof Error && settings.historyServer ? token : undefined;
     const askOwn = !!server && typeof token === "string";
+    this.hasHistoryToken = askOwn;
     if (!askOwn && !usePublic) return ownProblem ? channels.map((channel) => ({ channel, result: null, source: "own", error: ownProblem })) : [];
     return Promise.all(
       channels.map(async (channel): Promise<ServerFill> => {
+        const gap = gaps?.get(channel);
         const newest = newestTwitchTime(get().channels[channel]?.messages ?? []);
-        const after = newest === undefined ? undefined : newest - OVERLAP_MS;
+        const start = gap !== undefined ? gap - GAP_OVERLAP_MS : newest === undefined ? 0 : newest - OVERLAP_MS;
+        const after = Math.max(start, settings.historyClearedAt) || undefined;
         let error: unknown = ownProblem;
         if (askOwn) {
           try {
@@ -1736,32 +2068,53 @@ class ChatController {
   }
 
   /** One toast when your own history server couldn't fill in a channel. */
-  private applyServerHistory(fills: ServerFill[]): void {
+  private applyServerHistory(fills: ServerFill[], gaps?: ReadonlyMap<string, number>): void {
     let problem: unknown;
     for (const fill of fills) {
       if (fill.error !== undefined) problem ??= fill.error;
-      if (fill.result) this.mergeServerLines(fill.channel, fill.result, fill.source);
+      if (fill.result) this.mergeServerLines(fill.channel, fill.result, fill.source, gaps?.get(fill.channel));
     }
     if (problem === undefined) return;
     const tokenProblem = problem instanceof HistoryServerError && problem.problem === "unauthorized";
     toast.warning("Couldn't fill in missed chat", {
+      id: "history-problem",
       description: tokenProblem ? `${errorText(problem)} Check it in Settings → Account & history → History server.` : errorText(problem),
     });
   }
 
-  private mergeServerLines(channel: string, result: FillResult, source: FillSource): void {
-    const incoming = serverMessages(result.lines, this.session?.login).map((message) => this.withHighlight(message));
+  private mergeServerLines(channel: string, result: FillResult, source: FillSource, gap?: number): void {
+    // Checked again here: you can clear the chat while a fill is on its way.
+    const { historyClearedAt } = get().settings;
+    const lines = serverMessages(result.lines, this.session?.login);
+    const incoming = lines.filter((message) => message.ts > historyClearedAt).map((message) => this.withHighlight(message));
     if (!incoming.length) return;
+    // What is missing further back was cleared too, if some of these were. And nothing is missing once they reach the drop.
+    const truncated = result.truncated && incoming.length === lines.length && (gap === undefined || incoming[0].ts > gap);
     // A line still in the 80ms paint queue counts as already here.
     this.flush();
-    let added = 0;
+    let changed = false;
+    const confirmed: string[] = [];
     this.patchChannel(channel, (view) => {
-      const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, result.truncated, source));
-      added = merged.added.length;
-      for (const message of merged.added) this.rememberId(channel, message);
-      return added ? { ...view, messages: this.capMessages(merged.messages) } : view;
+      const note = (fresh: readonly ChatMessage[]) => fillNote(channel, fresh, truncated, source);
+      const merged = mergeServerMessages(view.messages, incoming, channel, note, gap !== undefined);
+      changed = merged.messages !== view.messages;
+      for (const message of [...merged.echoed.values(), ...merged.added]) this.rememberId(channel, message);
+      if (!changed) return view;
+      let { readMarker, unread, mentions } = view;
+      for (const [local, echo] of merged.echoed) {
+        // Twitch did get it: nothing waits for its confirmation any more. A divider under it stays.
+        confirmed.push(local.id);
+        if (readMarker === local.id) readMarker = echo.id;
+      }
+      if (gap !== undefined && !this.onScreen(channel)) {
+        const others = merged.added.filter((message) => !message.self);
+        unread += others.length;
+        mentions += others.filter((message) => message.mention).length;
+      }
+      return { ...view, messages: this.capMessages(merged.messages), readMarker, unread, mentions };
     });
-    if (!added) return;
+    if (!changed) return;
+    for (const id of confirmed) this.forgetPending(id);
     // Write them now, before live lines pile up behind them, rather than at the next 30s flush.
     this.historyUnsaved.delete(channel);
     void this.appendUnsaved(channel);
@@ -1779,9 +2132,19 @@ class ChatController {
     if (this.historyFlushTimer || !get().settings.rememberChatHistory) return;
     this.historyFlushTimer = setInterval(() => {
       void this.flushSavedHistory();
-      // By the clock, not a second timer: a timer doesn't count the hours a PC sleeps.
-      if (Date.now() - this.historyTrimmedAt >= HISTORY_TRIM_MS) void this.trimSavedHistory();
+      if (this.trimDue()) void this.trimSavedHistory();
     }, HISTORY_FLUSH_MS);
+  }
+
+  /**
+   * By the clock, not a second timer: a timer doesn't count the hours a PC sleeps. But a trim deletes what is old by
+   * the PC clock, so under a wrong one it would delete everything: it waits until a live line shows the clock is right.
+   */
+  private trimDue(): boolean {
+    const now = Date.now();
+    if (!this.twitchTime || now - this.twitchTime > TRIM_CLOCK_MARGIN_MS) return false;
+    // Either way round: a clock that was put back leaves the last trim in the future.
+    return Math.abs(now - this.historyTrimmedAt) >= HISTORY_TRIM_MS;
   }
 
   private stopHistoryFlush(): void {
@@ -1805,9 +2168,9 @@ class ChatController {
     this.historyOnDisk.delete(channel);
   }
 
-  private async appendUnsaved(channel: string): Promise<void> {
+  private async appendUnsaved(channel: string, left?: LeftLines): Promise<void> {
     const previous = this.historyWriting.get(channel) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(() => this.appendUnsavedNow(channel));
+    const run = previous.catch(() => undefined).then(() => this.appendUnsavedNow(channel, left));
     this.historyWriting.set(channel, run);
     try {
       await run;
@@ -1816,13 +2179,13 @@ class ChatController {
     }
   }
 
-  private async appendUnsavedNow(channel: string): Promise<void> {
-    const view = get().channels[channel];
-    if (!view || !get().settings.rememberChatHistory) return;
-    let saved = this.historyOnDisk.get(channel);
+  private async appendUnsavedNow(channel: string, left?: LeftLines): Promise<void> {
+    const messages = left?.messages ?? get().channels[channel]?.messages;
+    if (!messages || !get().settings.rememberChatHistory) return;
+    let saved = left?.saved ?? this.historyOnDisk.get(channel);
     if (!saved) this.historyOnDisk.set(channel, (saved = new WeakSet()));
     const known = saved;
-    const batch = view.messages.filter((message) => !message.pending && !isHistoryBoundary(message) && !known.has(message));
+    const batch = messages.filter((message) => !message.pending && !isHistoryBoundary(message) && !known.has(message));
     if (!batch.length) return;
     try {
       await platform.appendChatHistory(channel, batch);
@@ -1854,7 +2217,9 @@ class ChatController {
     try {
       const { listen } = await import("@tauri-apps/api/event");
       await listen("flush-history", async () => {
-        await this.flushSavedHistory();
+        await this.saveBeforeExit();
+        // A renewal has used up the saved refresh token: ending before the new one is saved would log you out.
+        await this.refreshing?.catch(() => undefined);
         await platform.finishExit();
       });
     } catch {
@@ -1862,7 +2227,13 @@ class ChatController {
     }
   }
 
+  /** What is still only in memory: chat lines, and a count of spoken characters that waits for its save. */
+  private async saveBeforeExit(): Promise<void> {
+    await Promise.all([this.flushSavedHistory(), this.persistSettings()]);
+  }
+
   private async forgetAllHistory(): Promise<void> {
+    this.rememberClear();
     this.stopHistoryFlush();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
@@ -1948,6 +2319,21 @@ class ChatController {
     return this.channelBadges.get(channel)?.get(key) ?? this.globalBadges.get(key) ?? publicBadge(badge.setId);
   }
 
+  /** What Twitch only gives out with a login. */
+  private loadBadgesAndProfiles(): void {
+    void this.loadGlobalBadges();
+    void this.loadProfiles(get().settings.channels);
+    for (const channel of Object.values(get().channels)) {
+      if (channel.roomId) void this.loadChannelBadges(channel.login, channel.roomId);
+    }
+  }
+
+  /** Twitch refused `session`. When the login was renewed meanwhile, that says nothing about the new one: ask again. */
+  private helixRefused(session: Session, again: () => void): void {
+    if (this.session && this.session.accessToken !== session.accessToken) again();
+    else void this.recoverAuth();
+  }
+
   private async loadGlobalBadges(): Promise<void> {
     const session = this.session;
     if (!session) return;
@@ -1955,7 +2341,7 @@ class ChatController {
       this.globalBadges = await fetchGlobalBadges(session);
       set((s) => ({ badgeVersion: s.badgeVersion + 1 }));
     } catch (err) {
-      if (err instanceof HelixUnauthorizedError) void this.recoverAuth();
+      if (err instanceof HelixUnauthorizedError) this.helixRefused(session, () => void this.loadGlobalBadges());
     }
   }
 
@@ -1966,7 +2352,7 @@ class ChatController {
       this.channelBadges.set(channel, await fetchChannelBadges(session, roomId));
       set((s) => ({ badgeVersion: s.badgeVersion + 1 }));
     } catch (err) {
-      if (err instanceof HelixUnauthorizedError) void this.recoverAuth();
+      if (err instanceof HelixUnauthorizedError) this.helixRefused(session, () => void this.loadChannelBadges(channel, roomId));
     }
   }
 
@@ -1985,7 +2371,7 @@ class ChatController {
         }
       }
     } catch (err) {
-      if (err instanceof HelixUnauthorizedError) void this.recoverAuth();
+      if (err instanceof HelixUnauthorizedError) this.helixRefused(session, () => void this.loadProfiles(logins));
     }
   }
 
@@ -2012,8 +2398,9 @@ class ChatController {
     set({ followsState: "loading" });
     void this.refreshFollows();
     this.liveTimer = setInterval(() => {
-      if (document.hidden) return;
-      if (Date.now() - this.followsFetchedAt > FOLLOWS_REFRESH_MS) void this.refreshFollows();
+      // Nobody sees the dots. The login is still renewed in time: once it runs out, the chat has to reconnect.
+      if (document.hidden || !this.windowSeen) void this.pollSession();
+      else if (Date.now() - this.followsFetchedAt > FOLLOWS_REFRESH_MS) void this.refreshFollows();
       else void this.pollLive();
     }, LIVE_POLL_MS);
   }
@@ -2128,7 +2515,7 @@ class ChatController {
 
   /** Viewer counts for every channel in the picker. Skipped while the window is hidden (tray or minimised). */
   private async pollLive(): Promise<void> {
-    if (!this.session || document.hidden) return;
+    if (!this.session || document.hidden || !this.windowSeen) return;
     const generation = this.followsGeneration;
     const session = await this.pollSession();
     if (!session || generation !== this.followsGeneration) return;

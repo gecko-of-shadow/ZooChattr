@@ -43,6 +43,13 @@ jobs:
 
       - run: npm test
 
+      # The updater and the saved files are Rust. A tag must not publish them untested.
+      - name: Rust tests
+        shell: bash
+        run: |
+          mkdir -p dist && echo '<!doctype html>' > dist/index.html
+          cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build portable exe
         run: npm run build:portable
         env:

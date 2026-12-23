@@ -43,6 +43,7 @@ import {
   TtsEnableRow,
   TtsFilterRows,
   TtsKeyRow,
+  TtsLimitRow,
   TtsVoiceRows,
   useTtsKeySaved,
 } from "./TtsSettings";
@@ -134,7 +135,7 @@ function Group({ section, ids, title, children }: { section: string; ids: string
 
 /** Two columns once the settings area is wide enough (container query), one column otherwise. */
 function Columns({ children }: { children: React.ReactNode }) {
-  return <div className="grid gap-x-8 gap-y-8 @3xl:grid-cols-2">{children}</div>;
+  return <div className="grid grid-cols-1 gap-x-8 gap-y-8 @3xl:grid-cols-2">{children}</div>;
 }
 
 /** Hide a settings control when search does not match; never changes its value. */
@@ -185,7 +186,7 @@ function Choice<T extends string | number>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <span className="text-sm">{label}</span>
       <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label={label} onKeyDown={onRadioKeyDown}>
         {options.map((option) => (
@@ -212,8 +213,8 @@ function Choice<T extends string | number>({
 /** The same switch as at the bottom left, so the two always agree (1 is Single there too). */
 function GridSlotsRow() {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="flex flex-col items-start gap-0.5">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-1 basis-40 flex-col items-start gap-0.5">
         <span className="text-sm">Grid slots</span>
         <span className="text-xs font-normal text-muted-foreground">
           How many chats show at once; 1 is a single chat. The same switch as at the bottom left.
@@ -329,7 +330,7 @@ function TextSizeRow() {
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm">Text size</span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="Text size presets" onKeyDown={onRadioKeyDown}>
             {TEXT_SIZE_PRESETS.map((preset, index) => (
               <button
@@ -396,7 +397,7 @@ function WordListField({
   useEffect(() => setDraft(saved.join("\n")), [saved]);
   const commit = () => {
     const next = parseWordList(draft);
-    if (next.join("\n") !== saved.join("\n")) chat.updateSettings({ [setting]: next });
+    if (next.join("\n") !== saved.join("\n")) chat.saveWordList(setting, next);
     else setDraft(next.join("\n"));
   };
   return (
@@ -475,10 +476,10 @@ function describeCheck(check: ServerCheck, channel: string | undefined): FieldSt
       text: check.problem === "unauthorized" ? "The history server turned down that token. Paste the READ_TOKEN you gave wrangler." : check.message,
     };
   }
-  if (!channel) return { error: false, text: "Connected. Missed chat fills in each time ZooChattr starts." };
+  if (!channel) return { error: false, text: "Connected. Missed chat fills in each time ZooChattr starts or reconnects." };
   return check.recorded
-    ? { error: false, text: `Connected. #${channel} is recorded, so missed chat fills in each time ZooChattr starts.` }
-    : { error: false, text: `Connected, but the logger doesn't record #${channel}. The channels it records fill in at startup.` };
+    ? { error: false, text: `Connected. #${channel} is recorded, so missed chat fills in each time ZooChattr starts or reconnects.` }
+    : { error: false, text: `Connected, but the logger doesn't record #${channel}. The channels it records fill in.` };
 }
 
 /** The chat logger's address (settings.json) and read token (credential store; Settings can save it, not read it). */
@@ -535,7 +536,7 @@ function HistoryServerField() {
       // With a built-in address the "History server is off." line below already says so.
       if (!server) setStatus(builtIn ? null : { error: false, text: "History server off." });
       // Only a freshly pasted token is tested; a saved one is never shown or sent anywhere but the history server at startup.
-      else if (!typed) setStatus({ error: false, text: "Saved. Missed chat fills in each time ZooChattr starts." });
+      else if (!typed) setStatus({ error: false, text: "Saved. Missed chat fills in each time ZooChattr starts or reconnects." });
       else setStatus(describeCheck(await checkHistoryServer(server, typed, firstChannel ?? "zoochattr"), firstChannel));
     } catch (err) {
       setStatus({ error: true, text: `Couldn't save the token: ${err instanceof Error ? err.message : String(err)}` });
@@ -650,7 +651,7 @@ function PublicHistoryRow() {
           >
             recent-messages.robotty.de
           </button>{" "}
-          for what was said while ZooChattr was closed. It keeps 24 hours (newest 800 lines) and learns which channels you open.
+          for what was said while ZooChattr was closed or offline. It keeps 24 hours (newest 800 lines) and learns which channels you open.
         </span>
       </Label>
       <Switch id="pref-public-history" checked={value} onCheckedChange={(checked) => chat.updateSettings({ publicRecentMessages: checked })} />
@@ -678,7 +679,7 @@ function EmotesSection() {
         <Searchable section="Emotes" id="sources">
           <div className="space-y-2">
             <span className="text-sm">Emote sources</span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2">
               {THIRD_PARTY_PROVIDERS.map((provider) => (
                 <Label
                   key={provider}
@@ -1121,7 +1122,7 @@ function BackupRow() {
   };
 
   const restoreText = (text: string, source: string) => {
-    const settings = readBackup(text);
+    const settings = readBackup(text, useChat.getState().settings);
     if (!settings) {
       toast.error(`That ${source} isn't a ZooChattr settings backup.`);
       return;
@@ -1547,7 +1548,7 @@ export function SettingsBody({
                   <ClientIdField />
                 </Searchable>
               </Group>
-              <Group section="Account & history" ids={["history", "history-server", "clear-history"]} title="Chat history">
+              <Group section="Account & history" ids={["history", "history-server", "public-history", "clear-history"]} title="Chat history">
                 <Searchable section="Account & history" id="history">
                   <ToggleRow
                     id="pref-chat-history"
@@ -1595,12 +1596,15 @@ function TtsSection() {
     <Section icon={Volume2} title={S}>
       <Columns>
         <div className="space-y-8">
-          <Group section={S} ids={["tts-key", "tts-on"]} title="Setup">
+          <Group section={S} ids={["tts-key", "tts-on", "tts-limit"]} title="Setup">
             <Searchable section={S} id="tts-key">
               <TtsKeyRow hasKey={hasKey} setHasKey={setHasKey} />
             </Searchable>
             <Searchable section={S} id="tts-on">
               <TtsEnableRow hasKey={hasKey} />
+            </Searchable>
+            <Searchable section={S} id="tts-limit">
+              <TtsLimitRow />
             </Searchable>
           </Group>
           <Group section={S} ids={["tts-voices"]} title="Voices">
@@ -1653,7 +1657,7 @@ function ShortcutsReference() {
   return (
     <div className="space-y-2">
       <h4 className="text-[11px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">Keyboard shortcuts</h4>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[auto_1fr_auto_1fr]">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs @min-[34rem]:grid-cols-[auto_1fr_auto_1fr]">
         {SHORTCUTS.map(([keys, what]) => (
           <Fragment key={keys}>
             <dt>
@@ -1717,7 +1721,7 @@ export function SettingsDialog() {
       aria-modal="false"
       aria-label="Settings"
       data-testid="settings-panel"
-      className="absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-surface md:w-[min(64rem,66%)]"
+      className="absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-surface lg:w-[min(64rem,66%)]"
     >
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2">
         <h2 className="w-40 shrink-0 text-lg font-semibold max-md:hidden">Settings</h2>
@@ -1738,8 +1742,8 @@ export function SettingsDialog() {
         </Button>
       </header>
       <div className="flex min-h-0 flex-1 max-md:flex-col">
-        <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:flex-row max-md:overflow-x-auto max-md:border-b md:w-60 md:border-r">
-          <ul className="flex md:flex-col">
+        <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:border-b md:w-60 md:border-r">
+          <ul className="flex max-md:flex-wrap md:flex-col">
             {SETTINGS_SEARCH_CATALOG.map((section) => {
               const current = !searching && active === section.title;
               const matches = !searching || search.sectionVisible(section.title);
@@ -1753,28 +1757,28 @@ export function SettingsDialog() {
                       setActive(section.title);
                     }}
                     className={cn(
-                      "flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                      "flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-md:px-2.5 max-md:py-1.5",
                       // A real left border (not a shadow) so Windows contrast themes keep the bar.
                       current
-                        ? "border-l-[3px] border-primary bg-surface-2 pl-[13px] font-semibold text-foreground"
-                        : "pl-4 text-foreground hover:bg-accent hover:[--muted-foreground:color-mix(in_srgb,var(--zc-muted)_50%,var(--zc-text))]",
+                        ? "border-l-[3px] border-primary bg-surface-2 pl-[13px] font-semibold text-foreground max-md:pl-[7px] max-md:font-normal"
+                        : "pl-4 text-foreground max-md:pl-2.5 hover:bg-accent hover:[--muted-foreground:color-mix(in_srgb,var(--zc-muted)_50%,var(--zc-text))]",
                       !matches && "text-muted-foreground",
                     )}
                   >
                     <span className="flex items-center gap-2.5">
                       {(() => {
                         const NavIcon = SECTION_META[section.title]?.icon;
-                        return NavIcon ? <NavIcon className={cn("size-4 shrink-0", current ? "text-primary" : "text-muted-foreground")} aria-hidden /> : null;
+                        return NavIcon ? <NavIcon className={cn("size-4 shrink-0 max-md:hidden", current ? "text-primary" : "text-muted-foreground")} aria-hidden /> : null;
                       })()}
                       {section.title}
                     </span>
                     {matches ? (
-                      <span className="text-xs text-muted-foreground tabular-nums">
+                      <span className="text-xs text-muted-foreground tabular-nums max-md:hidden">
                         {section.count}
                         <span className="sr-only"> settings</span>
                       </span>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground">no match</span>
+                      <span className="text-[11px] text-muted-foreground max-md:sr-only">no match</span>
                     )}
                   </button>
                 </li>

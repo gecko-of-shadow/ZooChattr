@@ -23,6 +23,9 @@ fs.mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: chromePath, headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+// Twitch's own pictures (emotes, badges) come from its image server. The run answers for it, so it needs no internet.
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+await context.route("https://static-cdn.jtvnw.net/**", (route) => route.fulfill({ contentType: "image/png", body: pixel }));
 const page = await context.newPage();
 // Fail a broken step in seconds, not Playwright's default 30 s per click.
 page.setDefaultTimeout(10_000);
@@ -348,6 +351,21 @@ await step("7TV, BTTV and FFZ emotes render in chat", async () => {
   await shot("05b-third-party-emotes");
 });
 
+await step("the emote card under the pointer is solid: no blur, no shadow", async () => {
+  await page.locator('.chat-row img[alt="LilZ"]').last().hover();
+  const card = page.getByTestId("emote-card");
+  await card.getByText("LilZ").waitFor({ timeout: 3_000 });
+  await shot("05b2-emote-card");
+  const look = await card.evaluate((el) => {
+    const { backdropFilter, backgroundColor, borderTopWidth } = getComputedStyle(el);
+    return { backdropFilter, backgroundColor, borderTopWidth, shadow: /\bshadow-/.test(el.className) };
+  });
+  const seeThrough = /\/ 0?\.\d|rgba\(/.test(look.backgroundColor);
+  if (look.backdropFilter !== "none" || seeThrough || look.shadow || look.borderTopWidth !== "1px") throw new Error(JSON.stringify(look));
+  await page.mouse.move(0, 0);
+  await card.waitFor({ state: "detached", timeout: 3_000 });
+});
+
 await step("Tab finishes emote names and cycles the matches", async () => {
   const input = await messageBox(page, "geckotown");
   await input.fill("hi geck");
@@ -664,7 +682,35 @@ await step("mention sound chimes once per cooldown for any open chat", async () 
   await page.locator('.chat-row[data-mention="true"]', { hasText: "nice take" }).waitFor({ timeout: 8_000 });
   await page.waitForFunction((n) => window.__zoochattrStats().mentionChimes > n, held, { timeout: 8_000 });
 });
-await mockPost("/__quiet/off"); // resume even if the step above failed
+
+await step("a mention in a chat that isn't on screen shows in the bottom bar; a click opens that chat alone", async () => {
+  await openAlone("geckotown");
+  const barHeight = async () => (await page.getByTestId("bottom-bar").boundingBox()).height;
+  const count = page.getByTestId("mentions-elsewhere");
+  await openAlone("lizardlounge"); // reads the mentions of the step above
+  await openAlone("geckotown");
+  if (await count.count()) throw new Error(`a count without a mention: ${await count.getAttribute("aria-label")}`);
+  const before = await barHeight();
+  await mockPost("/__say?channel=lizardlounge&text=" + encodeURIComponent("@geckotester over here"));
+  await count.waitFor({ timeout: 5_000 });
+  const name = await count.getAttribute("aria-label");
+  if (name !== "1 mention in #lizardlounge") throw new Error(`the count is called "${name}"`);
+  if ((await barHeight()) !== before) throw new Error(`the bar went from ${before} to ${await barHeight()} px`);
+  await shot("05f-mention-elsewhere");
+  await count.click();
+  await page.locator('[data-single-header="lizardlounge"]').waitFor({ timeout: 3_000 });
+  await count.waitFor({ state: "detached", timeout: 3_000 });
+  await openAlone("geckotown");
+  // By keyboard the focus must not get lost with the button.
+  await mockPost("/__say?channel=lizardlounge&text=" + encodeURIComponent("@geckotester once more"));
+  await count.focus({ timeout: 5_000 });
+  await page.keyboard.press("Enter");
+  await count.waitFor({ state: "detached", timeout: 3_000 });
+  await page.waitForTimeout(150);
+  if (await page.evaluate(() => document.activeElement === document.body)) throw new Error("opening the chat by keyboard lost the focus");
+  await openAlone("geckotown");
+});
+await mockPost("/__quiet/off"); // resume even if a step above failed
 
 await step("text size, emote size and sources apply straight away", async () => {
   await openSettings("Appearance");
@@ -795,6 +841,64 @@ await step("scrolling up pauses the feed; the toe-pad button sticks back to live
   await shot("05a-paused");
   await pill.click();
   await pill.waitFor({ state: "detached", timeout: 3_000 });
+});
+
+/** Turns the wheel until the log pauses (one turn can be lost while older rows get their real height). */
+const scrollUp = async (log) => {
+  const pill = page.getByRole("button", { name: /(Stick|Back) to live chat/ });
+  const box = await log.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 10 && !(await pill.isVisible()); i++) {
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(200);
+  }
+  await pill.waitFor({ timeout: 1_000 });
+  return pill;
+};
+
+await step("sending a message while scrolled up goes back to live; somebody else's line doesn't", async () => {
+  const input = await messageBox(page, "geckotown");
+  const pill = await scrollUp(page.getByLabel("Chat messages"));
+  await mockPost("/__say?channel=geckotown&text=" + encodeURIComponent("said while you read back"));
+  await page.getByRole("button", { name: /\d+ new · / }).waitFor({ timeout: 5_000 });
+  await input.fill("my own line, from further up");
+  await input.press("Enter");
+  await pill.waitFor({ state: "detached", timeout: 3_000 });
+  await rowsWith("my own line, from further up").first().waitFor({ timeout: 3_000 });
+});
+
+await step("a failed message you can't see is said in a toast, until its red line is in view", async () => {
+  const input = await messageBox(page, "geckotown");
+  await input.fill("please fail-later");
+  await input.press("Enter");
+  const pill = await scrollUp(page.getByLabel("Chat messages"));
+  const toast = page.locator("[data-sonner-toast]", { hasText: "Your message to #geckotown wasn't sent" });
+  await toast.getByText(/sending messages too quickly/).waitFor({ timeout: 6_000 });
+  await shot("05a2-not-sent-toast");
+  await pill.click();
+  await rowsWith("please fail-later").getByText(/^Not sent: /).waitFor({ timeout: 3_000 });
+  await toast.waitFor({ state: "detached", timeout: 3_000 });
+});
+
+await step("narrow window: sending brings a stacked pane, and your message, back into view", async () => {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await view(2);
+  await page.getByText(/panes are stacked/).waitFor({ timeout: 3_000 });
+  await page.getByTestId("grid-canvas").evaluate((el) => (el.scrollTop = 0));
+  const input = await messageBox(page, "geckotown");
+  await input.fill("said in a narrow window");
+  await input.press("Enter");
+  const row = rowsWith("said in a narrow window").first();
+  await row.waitFor({ timeout: 3_000 });
+  await page.waitForTimeout(300);
+  const inView = await row.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.left + 40, box.bottom - 6));
+  });
+  if (!inView) throw new Error("your own message is out of sight");
+  await page.setViewportSize(size);
+  await view(1);
 });
 
 await step("the shared message box sends to the focused grid pane", async () => {

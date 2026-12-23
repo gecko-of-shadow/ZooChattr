@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{
-    AppHandle, Emitter, Manager, Position, RunEvent, Size, State, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, Monitor, Position, RunEvent, Size, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -35,6 +35,8 @@ struct AppState {
     history_lock: Mutex<()>,
     /// Closing the window hides it in the tray (chats stay connected) instead of quitting.
     close_to_tray: AtomicBool,
+    /// What the page was last told: false while the main window is in the tray or minimized.
+    main_seen: AtomicBool,
     /// Last non-maximized outer bounds (so maximize doesn't overwrite them).
     normal_geom: Mutex<Option<storage::WindowGeom>>,
     /// Debounce window-layout writes while the user drags/resizes.
@@ -55,8 +57,29 @@ fn show_main_window(app: &AppHandle) {
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
+        // Shown first: Windows doesn't take a new place for a maximized window while it's hidden.
         let _ = window.show();
+        bring_on_screen(&window);
         let _ = window.set_focus();
+        report_main_seen(&window);
+    }
+}
+
+/// Whether the main window can be seen now, or None when that didn't change. In the tray it's hidden; minimized,
+/// Windows still calls it visible.
+fn seen_change(last: &AtomicBool, visible: bool, minimized: bool) -> Option<bool> {
+    let seen = visible && !minimized;
+    (last.swap(seen, Ordering::Relaxed) != seen).then_some(seen)
+}
+
+/// Tells the page when the main window goes out of sight (tray, minimized) and when it's back. The page can't notice
+/// by itself: WebView2 keeps calling it visible. A window behind another one still counts as seen.
+fn report_main_seen(window: &WebviewWindow) {
+    let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else {
+        return;
+    };
+    if let Some(seen) = seen_change(&window.state::<AppState>().main_seen, visible, minimized) {
+        let _ = window.emit("window-seen", seen);
     }
 }
 
@@ -320,6 +343,7 @@ fn release_main_after_settings(app: &AppHandle) {
         let _ = main.unminimize();
         let _ = main.show();
         let _ = main.set_focus();
+        report_main_seen(&main);
     }
 }
 
@@ -413,19 +437,51 @@ async fn open_settings_window_cmd(app: AppHandle) -> Result<(), String> {
 }
 
 fn apply_saved_geom(window: &WebviewWindow, geom: &storage::WindowGeom) {
+    // The place first: on a monitor with other scaling the window changes its size when it arrives there.
+    let _ = window.set_position(Position::Physical(tauri::PhysicalPosition { x: geom.x, y: geom.y }));
+    // The saved size includes the frame, but set_size leaves it out: the window grew by the frame at every start.
+    let (frame_width, frame_height) = match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) => (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height)),
+        _ => (0, 0),
+    };
+    let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
+        width: geom.width.saturating_sub(frame_width).max(360),
+        height: geom.height.saturating_sub(frame_height).max(420),
+    }));
     if geom.maximized {
-        let _ = window.set_position(Position::Physical(tauri::PhysicalPosition { x: geom.x, y: geom.y }));
-        let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
-            width: geom.width.max(360),
-            height: geom.height.max(420),
-        }));
         let _ = window.maximize();
-    } else {
-        let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
-            width: geom.width.max(360),
-            height: geom.height.max(420),
-        }));
-        let _ = window.set_position(Position::Physical(tauri::PhysicalPosition { x: geom.x, y: geom.y }));
+    }
+}
+
+/// Where a window goes when its monitor is no longer there; see `WindowGeom::brought_on_screen`. `None`: it can stay.
+fn brought_on_screen(app: &AppHandle, geom: &storage::WindowGeom) -> Option<storage::WindowGeom> {
+    let screen = |monitor: &Monitor| {
+        let area = monitor.work_area();
+        storage::Screen {
+            x: area.position.x,
+            y: area.position.y,
+            width: area.size.width,
+            height: area.size.height,
+            scale: monitor.scale_factor(),
+        }
+    };
+    let screens: Vec<_> = app.available_monitors().ok()?.iter().map(screen).collect();
+    geom.brought_on_screen(&screens, screen(&app.primary_monitor().ok()??))
+}
+
+/// A monitor can go away while the window sits in the tray, and then the window would come back out of sight.
+fn bring_on_screen(window: &WebviewWindow) {
+    let app = window.app_handle();
+    let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        return;
+    };
+    let now = storage::WindowGeom { x: at.x, y: at.y, width: size.width, height: size.height, maximized: false };
+    if brought_on_screen(app, &now).is_none() {
+        return;
+    }
+    // For a maximized window this is the place it goes back to, which can be on a monitor that is still there.
+    if let Some(geom) = capture_window_geom(window, &app.state::<AppState>()) {
+        apply_saved_geom(window, &brought_on_screen(app, &geom).unwrap_or(geom));
     }
 }
 
@@ -526,7 +582,8 @@ pub fn run() {
         .setup(|app| {
             update::forget_old_exe_later();
             let data = storage::resolve_data_dir(app.handle());
-            let saved_geom = storage::load_window_geom(&data);
+            let saved_geom =
+                storage::load_window_geom(&data).map(|geom| brought_on_screen(app.handle(), &geom).unwrap_or(geom));
             let webview_dir = data.portable.then(|| data.path.join("webview"));
             if verify::enabled() {
                 let _ = std::fs::write(data.path.join("verify-guard.txt"), verify::guard_note());
@@ -536,6 +593,7 @@ pub fn run() {
                 save_lock: Mutex::new(()),
                 history_lock: Mutex::new(()),
                 close_to_tray: AtomicBool::new(true),
+                main_seen: AtomicBool::new(true),
                 normal_geom: Mutex::new(saved_geom.clone().map(|mut g| {
                     g.maximized = false;
                     g
@@ -567,6 +625,8 @@ pub fn run() {
             if let Some(geom) = &saved_geom {
                 apply_saved_geom(&window, geom);
             }
+            // A shortcut can start it minimized.
+            report_main_seen(&window);
 
             let show = MenuItem::with_id(app, "show", "Show ZooChattr", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
@@ -635,6 +695,8 @@ pub fn run() {
                 }
                 _ => {}
             }
+            // Hidden just above, or minimized or restored: Windows reports those two only as a new size.
+            report_main_seen(&webview);
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -678,4 +740,25 @@ pub fn run() {
                 request_history_flush(app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_is_told_only_when_the_window_goes_away_or_comes_back() {
+        let last = AtomicBool::new(true);
+        // Moved, resized or behind another window: still seen.
+        assert_eq!(seen_change(&last, true, false), None);
+        // Closed to the tray, then opened from it.
+        assert_eq!(seen_change(&last, false, false), Some(false));
+        assert_eq!(seen_change(&last, false, false), None);
+        assert_eq!(seen_change(&last, true, false), Some(true));
+        // Minimized (Windows still calls it visible), closed to the tray from the taskbar, then opened again.
+        assert_eq!(seen_change(&last, true, true), Some(false));
+        assert_eq!(seen_change(&last, false, true), None);
+        assert_eq!(seen_change(&last, true, false), Some(true));
+        assert_eq!(seen_change(&last, true, false), None);
+    }
 }
