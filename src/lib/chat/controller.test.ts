@@ -520,6 +520,112 @@ describe("chat controller view and history", () => {
     expect(state.channels.lizardlounge.readMarker).toBe("liz-1");
   });
 
+  describe("while the window is in the tray or minimized", () => {
+    const internal = chat as unknown as {
+      enqueue: (message: ChatMessage) => void;
+      pendingSends: unknown[];
+      resolvePending: (echo: ChatMessage) => boolean;
+    };
+    const say = (...messages: ChatMessage[]) => {
+      for (const message of messages) internal.enqueue(message);
+      vi.advanceTimersByTime(100);
+    };
+    const mention = (channel: string, text: string): ChatMessage => ({ ...line(channel, text), mention: true });
+    const counts = (channel: string) => {
+      const { unread, mentions } = useChat.getState().channels[channel];
+      return { unread, mentions };
+    };
+    const marker = (channel: string) => useChat.getState().channels[channel].readMarker;
+    const onGrid = { mode: "grid" as const, focused: "geckotown", gridChannels: ["geckotown", "lizardlounge"], channels: ["geckotown", "lizardlounge", "offgrid"] };
+
+    afterEach(() => chat.setWindowSeen(true));
+
+    it("counts chats on the grid too; coming back reads them, but not the ones off the grid", () => {
+      seed(onGrid);
+      say(mention("geckotown", "while you look"));
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+
+      chat.setWindowSeen(false);
+      say(mention("geckotown", "hey you"), line("geckotown", "and more"), line("lizardlounge", "hi"), mention("offgrid", "you too"));
+      expect(counts("geckotown")).toEqual({ unread: 2, mentions: 1 });
+      expect(counts("lizardlounge")).toEqual({ unread: 1, mentions: 0 });
+      expect(counts("offgrid")).toEqual({ unread: 1, mentions: 1 });
+
+      chat.setWindowSeen(true);
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+      expect(counts("lizardlounge")).toEqual({ unread: 0, mentions: 0 });
+      expect(counts("offgrid")).toEqual({ unread: 1, mentions: 1 });
+      say(mention("geckotown", "seen again"));
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+    });
+
+    it("marks where you left in each chat on screen, and the divider is still there when you're back", () => {
+      seed(onGrid);
+      say(line("geckotown", "read"), line("lizardlounge", "read"), line("offgrid", "never seen"));
+      chat.setWindowSeen(false);
+      say(line("geckotown", "new"), line("lizardlounge", "new"), line("offgrid", "new"));
+      chat.setWindowSeen(true);
+      say(line("geckotown", "newer"));
+      expect(marker("geckotown")).toBe("geckotown-read");
+      expect(marker("lizardlounge")).toBe("lizardlounge-read");
+      expect(marker("offgrid")).toBeUndefined();
+    });
+
+    it("in view 1 only the open chat is on screen", () => {
+      seed({ ...onGrid, mode: "focused" });
+      say(line("geckotown", "read"));
+      chat.setWindowSeen(false);
+      say(line("geckotown", "new"), line("lizardlounge", "new"));
+      expect(counts("geckotown")).toEqual({ unread: 1, mentions: 0 });
+      chat.setWindowSeen(true);
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+      expect(marker("geckotown")).toBe("geckotown-read");
+      expect(counts("lizardlounge")).toEqual({ unread: 1, mentions: 0 });
+      expect(marker("lizardlounge")).toBeUndefined();
+    });
+
+    it("keeps the divider when you open a pane alone to read what you missed", () => {
+      seed(onGrid);
+      say(line("geckotown", "read"));
+      chat.setWindowSeen(false);
+      say(line("geckotown", "new"));
+      chat.setWindowSeen(true);
+      chat.focus("geckotown");
+      expect(marker("geckotown")).toBe("geckotown-read");
+      chat.setMode("grid");
+      expect(marker("geckotown")).toBeUndefined();
+    });
+
+    it("leaves no divider for the next line when nothing was said meanwhile", () => {
+      seed(onGrid);
+      say(line("geckotown", "read"));
+      chat.setWindowSeen(false);
+      chat.setWindowSeen(true);
+      say(line("geckotown", "you saw this one come in"));
+      expect(marker("geckotown")).toBeUndefined();
+    });
+
+    it("a line that came in just before it went away counts as read", () => {
+      seed(onGrid);
+      internal.enqueue(mention("geckotown", "just in time"));
+      chat.setWindowSeen(false);
+      vi.advanceTimersByTime(100);
+      expect(counts("geckotown")).toEqual({ unread: 0, mentions: 0 });
+      expect(marker("geckotown")).toBe("geckotown-just in time");
+    });
+
+    it("keeps the place when Twitch confirms the last thing you said after you left", () => {
+      seed(onGrid);
+      say({ ...line("geckotown", "bye", "send-1"), self: true, pending: "sending" });
+      internal.pendingSends = [{ id: "send-1", channel: "geckotown", text: "bye", state: "sending", timer: 0 }];
+      chat.setWindowSeen(false);
+      internal.resolvePending({ ...line("geckotown", "bye", "twitch-1"), self: true });
+      say(line("geckotown", "new"));
+      chat.setWindowSeen(true);
+      expect(marker("geckotown")).toBe("twitch-1");
+    });
+  });
+
   it("\"−\" empties a pane in place: the panes after it don't move and the channel stays joined", () => {
     seed({ mode: "grid", focused: "a", gridChannels: ["a", "b", "c", "d"], channels: ["a", "b", "c", "d"] });
     chat.hideFromGrid("b");
@@ -1644,6 +1750,7 @@ describe("follow list states for the channel picker", () => {
     session: unknown;
     liveTimer: ReturnType<typeof setInterval> | null;
     followsGeneration: number;
+    armFollows: () => void;
   };
 
   beforeEach(() => {
@@ -1693,6 +1800,38 @@ describe("follow list states for the channel picker", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(useChat.getState().followsState).toBe("ok");
     expect(Object.keys(useChat.getState().follows)).toEqual(["geckotown"]);
+  });
+
+  it("asks for no live dots during a night in the tray, keeps the login fresh, and catches up when you're back", async () => {
+    vi.useFakeTimers();
+    seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"] });
+    const saved = vi.spyOn(platform, "saveSession").mockResolvedValue();
+    const hour = 3_600_000;
+    const renewed = { access_token: "next", refresh_token: "next", expires_in: 4 * 3600, scope: session.scopes };
+    let asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify(url.endsWith("/oauth2/token") ? renewed : { data: [], pagination: {} }), { status: 200 });
+    });
+    try {
+      internal.session = { ...session, refreshToken: "first", expiresAt: Date.now() + 4 * hour };
+      internal.armFollows();
+      await vi.advanceTimersByTimeAsync(1_000);
+      asked = [];
+      chat.setWindowSeen(false);
+      await vi.advanceTimersByTimeAsync(10 * hour);
+      expect(asked.filter((url) => !url.endsWith("/oauth2/token"))).toEqual([]);
+      expect((internal.session as { expiresAt: number }).expiresAt).toBeGreaterThan(Date.now());
+
+      chat.setWindowSeen(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(asked.some((url) => url.includes("/streams"))).toBe(true);
+    } finally {
+      chat.setWindowSeen(true);
+      saved.mockRestore();
+      if (internal.liveTimer) clearInterval(internal.liveTimer);
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing while logged out", () => {

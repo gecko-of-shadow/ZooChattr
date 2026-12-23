@@ -132,6 +132,14 @@ export async function requestAttention(): Promise<void> {
   await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
 }
 
+/** Whether the window can be seen: not in the tray, not minimized. Changes come as the "window-seen" event. */
+export async function windowSeen(): Promise<boolean> {
+  if (!isTauri) return true;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const current = getCurrentWindow();
+  return (await current.isVisible()) && !(await current.isMinimized());
+}
+
 export async function openExternal(url: string): Promise<void> {
   if (isTauri) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");

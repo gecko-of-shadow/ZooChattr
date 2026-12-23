@@ -27,13 +27,15 @@ export function isUserScrollUp(liveTop: number, top: number, distanceFromBottom:
 
 /**
  * Rows to paint while stuck to the bottom.
- * A nearby "new since you left" marker stays in the window. An old one does not
- * pull the whole 48h buffer into the DOM; scrolling up still reveals it.
+ * A nearby "new since you left" marker stays in the window. One too far back to
+ * show adds no rows and isn't searched for: after a night in the tray every pane
+ * has one. Scrolling up still reveals it, up to MAX_PAUSED_ROWS back.
  */
 export function liveSlice(messages: ChatMessage[], liveRows: number, readMarker?: string): ChatMessage[] {
   let keep = liveRows;
   if (readMarker) {
-    for (let i = messages.length - 1; i >= 0; i--) {
+    const oldest = Math.max(0, messages.length - MAX_LIVE_WINDOW);
+    for (let i = messages.length - 1; i >= oldest; i--) {
       if (messages[i].id === readMarker) {
         keep = Math.min(MAX_LIVE_WINDOW, Math.max(keep, messages.length - i + 3));
         break;

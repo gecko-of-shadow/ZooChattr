@@ -35,6 +35,8 @@ struct AppState {
     history_lock: Mutex<()>,
     /// Closing the window hides it in the tray (chats stay connected) instead of quitting.
     close_to_tray: AtomicBool,
+    /// What the page was last told: false while the main window is in the tray or minimized.
+    main_seen: AtomicBool,
     /// Last non-maximized outer bounds (so maximize doesn't overwrite them).
     normal_geom: Mutex<Option<storage::WindowGeom>>,
     /// Debounce window-layout writes while the user drags/resizes.
@@ -57,6 +59,25 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        report_main_seen(&window);
+    }
+}
+
+/// Whether the main window can be seen now, or None when that didn't change. In the tray it's hidden; minimized,
+/// Windows still calls it visible.
+fn seen_change(last: &AtomicBool, visible: bool, minimized: bool) -> Option<bool> {
+    let seen = visible && !minimized;
+    (last.swap(seen, Ordering::Relaxed) != seen).then_some(seen)
+}
+
+/// Tells the page when the main window goes out of sight (tray, minimized) and when it's back. The page can't notice
+/// by itself: WebView2 keeps calling it visible. A window behind another one still counts as seen.
+fn report_main_seen(window: &WebviewWindow) {
+    let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else {
+        return;
+    };
+    if let Some(seen) = seen_change(&window.state::<AppState>().main_seen, visible, minimized) {
+        let _ = window.emit("window-seen", seen);
     }
 }
 
@@ -320,6 +341,7 @@ fn release_main_after_settings(app: &AppHandle) {
         let _ = main.unminimize();
         let _ = main.show();
         let _ = main.set_focus();
+        report_main_seen(&main);
     }
 }
 
@@ -536,6 +558,7 @@ pub fn run() {
                 save_lock: Mutex::new(()),
                 history_lock: Mutex::new(()),
                 close_to_tray: AtomicBool::new(true),
+                main_seen: AtomicBool::new(true),
                 normal_geom: Mutex::new(saved_geom.clone().map(|mut g| {
                     g.maximized = false;
                     g
@@ -567,6 +590,8 @@ pub fn run() {
             if let Some(geom) = &saved_geom {
                 apply_saved_geom(&window, geom);
             }
+            // A shortcut can start it minimized.
+            report_main_seen(&window);
 
             let show = MenuItem::with_id(app, "show", "Show ZooChattr", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
@@ -635,6 +660,8 @@ pub fn run() {
                 }
                 _ => {}
             }
+            // Hidden just above, or minimized or restored: Windows reports those two only as a new size.
+            report_main_seen(&webview);
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -678,4 +705,25 @@ pub fn run() {
                 request_history_flush(app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_is_told_only_when_the_window_goes_away_or_comes_back() {
+        let last = AtomicBool::new(true);
+        // Moved, resized or behind another window: still seen.
+        assert_eq!(seen_change(&last, true, false), None);
+        // Closed to the tray, then opened from it.
+        assert_eq!(seen_change(&last, false, false), Some(false));
+        assert_eq!(seen_change(&last, false, false), None);
+        assert_eq!(seen_change(&last, true, false), Some(true));
+        // Minimized (Windows still calls it visible), closed to the tray from the taskbar, then opened again.
+        assert_eq!(seen_change(&last, true, true), Some(false));
+        assert_eq!(seen_change(&last, false, true), None);
+        assert_eq!(seen_change(&last, true, false), Some(true));
+        assert_eq!(seen_change(&last, true, false), None);
+    }
 }

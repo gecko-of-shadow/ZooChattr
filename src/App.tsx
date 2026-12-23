@@ -13,7 +13,7 @@ import { EmoteStatusPopover, EmptySingleView, FocusedView, GridView } from "@/co
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { chat } from "@/lib/chat/controller";
-import { setTrayStatus } from "@/lib/platform";
+import { setTrayStatus, windowSeen } from "@/lib/platform";
 import { applySkinToDocument } from "@/lib/themes";
 import { useRememberThemeForBoot, useResolvedSkin, useTheme } from "@/lib/useTheme";
 import { installUpdate } from "@/lib/updates";
@@ -150,6 +150,17 @@ export default function App() {
           void chat.checkForUpdateFromTray();
         }),
       );
+      // The tray and minimizing: the page still counts as visible then, so Rust says it.
+      let told = false;
+      unlistens.push(
+        await listen<boolean>("window-seen", (event) => {
+          told = true;
+          chat.setWindowSeen(event.payload);
+        }),
+      );
+      // It may have gone away before this page was listening.
+      const seen = await windowSeen().catch(() => true);
+      if (!told && !cancelled) chat.setWindowSeen(seen);
     })();
     return () => {
       cancelled = true;

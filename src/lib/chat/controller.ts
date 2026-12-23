@@ -224,6 +224,10 @@ class ChatController {
   private historyWriting = new Map<string, Promise<void>>();
   private exitFlushListening = false;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
+  /** False while the window is in the tray or minimized. No chat is on screen then. */
+  private windowSeen = true;
+  /** Chats that were on screen when the window went away: their divider stays when you open one alone. */
+  private leftWithWindow = new Set<string>();
   /** Live dots / follows refresh; paused while the window is hidden. */
   private liveTimer: ReturnType<typeof setInterval> | null = null;
   private livePollSoon: ReturnType<typeof setTimeout> | null = null;
@@ -1143,7 +1147,7 @@ class ChatController {
         }
         if (!state.channels[message.channel]) continue;
         add(message.channel, message);
-        const visible = channelOnScreen(mode, focused, state.settings.gridChannels, message.channel);
+        const visible = this.windowSeen && channelOnScreen(mode, focused, state.settings.gridChannels, message.channel);
         const countable = message.kind === "chat" || message.kind === "action" || message.kind === "event";
         if (!visible && countable && !message.self) {
           const c = counts.get(message.channel) ?? { unread: 0, mentions: 0 };
@@ -1214,7 +1218,9 @@ class ChatController {
       changed = true;
       const next = list.slice();
       next[index] = update(list[index]);
-      return { channels: { ...state.channels, [channel]: { ...view, messages: next } } };
+      // Twitch's copy of your own message has another id. A divider under it stays.
+      const readMarker = view.readMarker === id ? next[index].id : view.readMarker;
+      return { channels: { ...state.channels, [channel]: { ...view, messages: next, readMarker } } };
     });
     // A pending row is stripped before it hits disk. The echo has to be written too.
     if (changed) this.scheduleHistorySave(channel);
@@ -1466,6 +1472,30 @@ class ChatController {
     this.updateSettings({ focused: null });
   }
 
+  /**
+   * The window went to the tray or was minimized (false), or is back (true). Rust tells it, because the page still
+   * counts as visible then. While it's away every chat counts unread lines; back again, the ones on screen are read
+   * and their divider is where you left.
+   */
+  setWindowSeen(seen: boolean): void {
+    if (seen === this.windowSeen) return;
+    this.flush();
+    this.windowSeen = seen;
+    const { channels, settings } = get();
+    const { mode, focused, gridChannels } = settings;
+    const onScreen = Object.keys(channels).filter((name) => channelOnScreen(mode, focused, gridChannels, name));
+    if (!seen) this.leftWithWindow = new Set(onScreen);
+    for (const name of onScreen) {
+      this.patchChannel(name, (c) => {
+        const last = c.messages.at(-1)?.id;
+        if (!seen) return { ...c, readMarker: last };
+        // Nothing new: the divider would only appear above the next line, which you do see come in.
+        return { ...c, unread: 0, mentions: 0, readMarker: c.readMarker === last ? undefined : c.readMarker };
+      });
+    }
+    if (seen) this.onVisible();
+  }
+
   /** Remembers where the user stopped reading the channel they're leaving. */
   private markRead(leaving: string | null, entering: string | null): void {
     const { mode } = get().settings;
@@ -1487,7 +1517,7 @@ class ChatController {
   focus(name: string): void {
     const settings = get().settings;
     const fromGrid = settings.mode === "grid";
-    const wasOnGrid = fromGrid && settings.gridChannels.includes(name);
+    const wasOnGrid = fromGrid && settings.gridChannels.includes(name) && !this.leftWithWindow.delete(name);
     this.markRead(settings.focused, name);
     this.updateSettings({ mode: "focused", focused: name });
     this.patchChannel(name, (c) => ({
@@ -2236,8 +2266,9 @@ class ChatController {
     set({ followsState: "loading" });
     void this.refreshFollows();
     this.liveTimer = setInterval(() => {
-      if (document.hidden) return;
-      if (Date.now() - this.followsFetchedAt > FOLLOWS_REFRESH_MS) void this.refreshFollows();
+      // Nobody sees the dots. The login is still renewed in time: once it runs out, the chat has to reconnect.
+      if (document.hidden || !this.windowSeen) void this.pollSession();
+      else if (Date.now() - this.followsFetchedAt > FOLLOWS_REFRESH_MS) void this.refreshFollows();
       else void this.pollLive();
     }, LIVE_POLL_MS);
   }
@@ -2352,7 +2383,7 @@ class ChatController {
 
   /** Viewer counts for every channel in the picker. Skipped while the window is hidden (tray or minimised). */
   private async pollLive(): Promise<void> {
-    if (!this.session || document.hidden) return;
+    if (!this.session || document.hidden || !this.windowSeen) return;
     const generation = this.followsGeneration;
     const session = await this.pollSession();
     if (!session || generation !== this.followsGeneration) return;
