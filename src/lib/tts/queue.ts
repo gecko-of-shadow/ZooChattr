@@ -2,6 +2,9 @@
 export type TtsQueueMode = "queue" | "latest";
 
 export interface TtsUtterance {
+  /** The chat message's id and writer: how a line that a moderator removes is found. */
+  id: string;
+  login?: string;
   channel: string;
   speakerKey: string;
   text: string;
@@ -34,9 +37,12 @@ export class TtsQueue {
     this.items = [];
   }
 
-  /** Drops the waiting lines of one channel. */
-  clearChannel(channel: string): void {
-    this.items = this.items.filter((u) => u.channel !== channel);
+  /** Drops the waiting lines that match. True when there were any. */
+  remove(match: (utterance: TtsUtterance) => boolean): boolean {
+    const kept = this.items.filter((u) => !match(u));
+    const removed = kept.length < this.items.length;
+    this.items = kept;
+    return removed;
   }
 
   /** Channels with waiting lines. */

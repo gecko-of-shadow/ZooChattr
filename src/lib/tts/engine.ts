@@ -40,7 +40,8 @@ export class TtsEngine {
   private readonly queue = new TtsQueue();
   private busy = false;
   private generation = 0;
-  private playingChannel: string | null = null;
+  /** The line being fetched or spoken. */
+  private playing: TtsUtterance | null = null;
   private previous: PreviousSpeaker | null = null;
   private lastErrorToastAt = Number.NEGATIVE_INFINITY;
   private reservedKey = "";
@@ -88,7 +89,7 @@ export class TtsEngine {
       } else {
         voice = this.pool.voiceFor(key);
       }
-      const utterance: TtsUtterance = { channel: message.channel, speakerKey: key, text, voice };
+      const utterance: TtsUtterance = { id: message.id, login: message.login, channel: message.channel, speakerKey: key, text, voice };
       this.queue.enqueue(utterance, settings.queueMode);
     }
     if (changed) this.deps.saveChatterVoices(chosen);
@@ -103,7 +104,7 @@ export class TtsEngine {
       return;
     }
     const channels = new Set(settings.channels);
-    for (const channel of new Set([this.playingChannel ?? "", ...this.queue.channels()])) {
+    for (const channel of new Set([this.playing?.channel ?? "", ...this.queue.channels()])) {
       if (channel && !channels.has(channel)) this.clearChannel(channel);
     }
   }
@@ -113,17 +114,25 @@ export class TtsEngine {
     this.generation++;
     this.queue.clear();
     this.deps.player.stop();
-    this.playingChannel = null;
+    this.playing = null;
   }
 
   /** Drops one channel's waiting lines and stops it if it is speaking. */
   clearChannel(channel: string): void {
-    this.queue.clearChannel(channel);
-    if (this.playingChannel === channel) {
+    this.removeLines((line) => line.channel === channel);
+  }
+
+  /** Drops the waiting lines that match. If the line being fetched or spoken does, it stops and the next one follows. */
+  removeLines(match: (line: TtsUtterance) => boolean): void {
+    let removed = this.queue.remove(match);
+    if (this.playing && match(this.playing)) {
       this.generation++;
       this.deps.player.stop();
-      this.playingChannel = null;
+      this.playing = null;
+      removed = true;
     }
+    // The writer's name may have gone with the line, so their next one says it again.
+    if (removed) this.previous = null;
   }
 
   /** Forget every chatter's automatic voice (new shuffle). */
@@ -151,7 +160,7 @@ export class TtsEngine {
         const item = this.queue.poll();
         if (!item) return;
         const generation = this.generation;
-        this.playingChannel = item.channel;
+        this.playing = item;
         const settings = this.deps.settings();
         let outcome: TtsOutcome;
         try {
@@ -165,13 +174,13 @@ export class TtsEngine {
         } else if (!this.handleFailure(outcome)) {
           return;
         }
-        if (generation === this.generation) this.playingChannel = null;
+        if (generation === this.generation) this.playing = null;
         // A 429 waits here; lines keep queueing (bounded) meanwhile.
         if (outcome.kind === "rateLimited") await this.sleep(backoffSeconds(outcome.retryAfter) * 1000);
       }
     } finally {
       this.busy = false;
-      this.playingChannel = null;
+      this.playing = null;
     }
   }
 

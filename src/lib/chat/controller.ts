@@ -132,6 +132,9 @@ interface ServerFill {
   error?: unknown;
 }
 
+/** What a moderator's removal goes by. The chat list and the speech queue both know these. */
+type RemovableLine = Pick<ChatMessage, "id" | "channel" | "login">;
+
 const get = useChat.getState;
 const set = useChat.setState;
 const NO_CHATTERS: ActiveUser[] = [];
@@ -916,6 +919,7 @@ class ChatController {
     const target = message.params[1]?.toLowerCase();
     if (!get().channels[channel]) return;
     if (!target) {
+      this.stopReading((m) => m.channel === channel);
       this.enqueue(systemMessage(channel, "A moderator cleared the chat."));
       return;
     }
@@ -1117,7 +1121,8 @@ class ChatController {
     if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(), 80);
   }
 
-  private flush(): void {
+  /** Shows the waiting lines and reads them aloud, except the `removed` ones: those are only shown. */
+  private flush(removed?: (message: RemovableLine) => boolean): void {
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     if (!this.queue.length) return;
@@ -1129,7 +1134,7 @@ class ChatController {
       void platform.requestAttention().catch(() => undefined);
     }
     this.maybeMentionSound(batch);
-    ttsEngine()?.onLive(batch);
+    ttsEngine()?.onLive(removed ? batch.filter((m) => !removed(m)) : batch);
 
     const noted = new Map<string, ChatMessage[]>();
     set((state) => {
@@ -1228,8 +1233,14 @@ class ChatController {
     if (changed) this.scheduleHistorySave(channel);
   }
 
-  private markDeleted(channel: string, match: (message: ChatMessage) => boolean, newestOnly = false): void {
-    this.flush();
+  /** A moderator removed these lines: no longer read them aloud, not even those that weren't shown yet. */
+  private stopReading(removed: (message: RemovableLine) => boolean): void {
+    ttsEngine()?.removeLines(removed);
+    this.flush(removed);
+  }
+
+  private markDeleted(channel: string, match: (message: RemovableLine) => boolean, newestOnly = false): void {
+    this.stopReading((m) => m.channel === channel && match(m));
     let changed = false;
     set((state) => {
       const view = state.channels[channel];
