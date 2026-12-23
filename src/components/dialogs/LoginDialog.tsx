@@ -124,6 +124,8 @@ export function LoginDialog() {
             return;
         }
       } catch (err) {
+        // The box was closed meanwhile: this error isn't about the login it may be busy with now.
+        if (generation.current !== gen) return;
         if (err instanceof AuthError) {
           setPhase("error");
           setError(err.message);
