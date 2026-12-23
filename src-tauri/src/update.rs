@@ -649,16 +649,56 @@ mod tests {
 }
 
 /// Runs the real helper text on fake exes in temp folders, started the same way the app starts it.
-/// The fakes are copies of Windows tools with a name only this test uses, so cleanup can't reach anything else.
+/// The fakes have a name only this test uses, so cleanup can't reach anything else. Nothing here opens a
+/// window: these tests run on PCs where someone is working.
 #[cfg(all(test, windows))]
 mod swap_tests {
     use super::*;
-    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::{fs::OpenOptionsExt, process::CommandExt};
     use std::process::{Child, Stdio};
+    use std::sync::OnceLock;
     use std::thread::sleep;
     use std::time::Instant;
 
-    const SYSTEM: &str = r"C:\Windows\System32";
+    /// Bytes after the end of an exe don't stop it running, so this is how a fake is told to end at once.
+    const EXITS_AT_ONCE: &[u8] = b"exits at once";
+    /// Stays open when started with nothing to do, so a start can be seen. With a number it runs for that many seconds.
+    /// A Windows tool such as cmd would do too, but Windows opens a terminal window for each of those the helper starts.
+    const FAKE_APP: &str = r#"
+        #![windows_subsystem = "windows"]
+        fn main() {
+            let seconds = std::env::args().nth(1).and_then(|text| text.parse().ok());
+            let me = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+            if seconds.is_none() && me.ends_with(b"exits at once") {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(seconds.unwrap_or(300)));
+        }
+    "#;
+
+    /// The fake app's exe, built once per run.
+    fn fake_app() -> &'static [u8] {
+        static EXE: OnceLock<Vec<u8>> = OnceLock::new();
+        EXE.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("zc-fake-app-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let (source, exe) = (dir.join("fake.rs"), dir.join("fake.exe"));
+            fs::write(&source, FAKE_APP).unwrap();
+            let built = quiet("rustc").arg("-o").arg(&exe).arg(&source).output().unwrap();
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let bytes = fs::read(&exe).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            bytes
+        })
+    }
+
+    /// A command that never opens a console window.
+    fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = Command::new(program);
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
 
     struct Rig {
         dir: PathBuf,
@@ -686,12 +726,9 @@ mod swap_tests {
             let image = format!("zcfake{pid}{case}.exe");
             let current = dir.join(&image);
             let new = dir.join(format!("{image}.new"));
-            // cmd stays open when started with nothing to do, so a start can be seen. Bytes after the end of an exe
-            // don't stop it running, so the new one runs the same way but is a different file.
-            fs::copy(Path::new(SYSTEM).join("cmd.exe"), &current).unwrap();
-            let mut new_build = fs::read(&current).unwrap();
-            new_build.extend_from_slice(b"new build");
-            fs::write(&new, new_build).unwrap();
+            fs::write(&current, fake_app()).unwrap();
+            // Runs the same way but is a different file.
+            fs::write(&new, [fake_app(), b"new build"].concat()).unwrap();
             Rig {
                 bak: current.with_extension("exe.bak"),
                 helper: dir.join("zoochattr-update.cmd"),
@@ -707,8 +744,8 @@ mod swap_tests {
 
         /// The fake app, running for about `seconds`.
         fn run_old_app(&self, seconds: u32) -> Child {
-            Command::new(&self.current)
-                .args(["/c", &format!("ping -n {} 127.0.0.1 >nul", seconds + 1)])
+            quiet(&self.current)
+                .arg(seconds.to_string())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -734,7 +771,7 @@ mod swap_tests {
         }
 
         fn app_running(&self) -> bool {
-            let out = Command::new("tasklist")
+            let out = quiet("tasklist")
                 .args(["/FI", &format!("IMAGENAME eq {}", self.image), "/NH"])
                 .output()
                 .unwrap();
@@ -754,14 +791,14 @@ mod swap_tests {
         }
 
         fn make_new_exit_at_once(&mut self) {
-            fs::copy(Path::new(SYSTEM).join("HOSTNAME.EXE"), &self.new).unwrap();
-            self.new_bytes = fs::read(&self.new).unwrap();
+            self.new_bytes = [fake_app(), EXITS_AT_ONCE].concat();
+            fs::write(&self.new, &self.new_bytes).unwrap();
         }
     }
 
     impl Drop for Rig {
         fn drop(&mut self) {
-            let _ = Command::new("taskkill").args(["/F", "/IM", &self.image]).output();
+            let _ = quiet("taskkill").args(["/F", "/IM", &self.image]).output();
             // A failed test can leave its helper waiting.
             if let Some(mut helper) = self.helper_process.take() {
                 let _ = helper.kill();
@@ -858,7 +895,7 @@ mod swap_tests {
     fn a_new_exe_windows_refuses_to_run_puts_the_old_one_back() {
         let rig = Rig::new("denied");
         // S-1-1-0 is Everyone, under any Windows language.
-        let deny = Command::new("icacls").args([rig.new.as_os_str(), "/deny".as_ref(), "*S-1-1-0:(X)".as_ref()]).output().unwrap();
+        let deny = quiet("icacls").args([rig.new.as_os_str(), "/deny".as_ref(), "*S-1-1-0:(X)".as_ref()]).output().unwrap();
         assert!(deny.status.success());
         rig.start_helper(10, 3);
         rig.wait_for_helper(20);
@@ -1026,7 +1063,7 @@ mod swap_tests {
     /// Takes this right away from everyone: S-1-1-0 is Everyone, under any Windows language.
     fn deny_everyone(path: &Path, right: &str) {
         let rule = format!("*S-1-1-0:({right})");
-        let done = Command::new("icacls").arg(path).args(["/deny", &rule]).output().unwrap();
+        let done = quiet("icacls").arg(path).args(["/deny", &rule]).output().unwrap();
         assert!(done.status.success());
     }
 
