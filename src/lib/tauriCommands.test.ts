@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import platformSource from "./platform.ts?raw";
+import updatesSource from "./updates.ts?raw";
 import buildRs from "../../src-tauri/build.rs?raw";
+import libRs from "../../src-tauri/src/lib.rs?raw";
 import mainCapability from "../../src-tauri/capabilities/default.json";
 import settingsCapability from "../../src-tauri/capabilities/settings.json";
 
@@ -8,12 +10,15 @@ import settingsCapability from "../../src-tauri/capabilities/settings.json";
 // or Tauri refuses it at run time with "Command … not allowed by ACL" (0.7.8's TTS key Save).
 
 describe("Tauri command permissions", () => {
-  const invoked = new Set([...platformSource.matchAll(/invoke(?:<[^>]*>)?\("([a-z_]+)"/g)].map((m) => m[1]));
+  const sources = platformSource + updatesSource;
+  const invoked = new Set([...sources.matchAll(/invoke(?:<[^>]*>)?\("([a-z_]+)"/g)].map((m) => m[1]));
   const manifest = buildRs;
   const allowed = new Set([...mainCapability.permissions, ...settingsCapability.permissions]);
 
   it("finds the invoked commands", () => {
     expect(invoked.has("tts_speak")).toBe(true);
+    expect(invoked.has("check_for_update")).toBe(true);
+    expect(invoked.has("apply_update")).toBe(true);
     expect(invoked.size).toBeGreaterThan(10);
   });
 
@@ -30,5 +35,15 @@ describe("Tauri command permissions", () => {
     const settings = settingsCapability.permissions;
     expect(main).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
     expect(settings).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
+  });
+});
+
+// A command that isn't async runs on the window's own thread: the window and tray freeze until it returns. Up to 0.7.12
+// the update check did that whenever GitHub stopped answering.
+describe("Update commands", () => {
+  it("run beside the window, not on its thread", () => {
+    for (const command of ["check_for_update", "apply_update"]) {
+      expect(libRs, command).toContain(`\nasync fn ${command}(`);
+    }
   });
 });
