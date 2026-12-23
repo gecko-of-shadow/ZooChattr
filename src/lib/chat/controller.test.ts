@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { toast } from "sonner";
 import { chat, HISTORY_FLUSH_MS, HISTORY_TRIM_MS, ALL_CHANNELS, EMOTE_RETRY_GAP_MS } from "@/lib/chat/controller";
 import { HISTORY_HARD_CAP } from "@/lib/chat/history";
@@ -10,7 +10,7 @@ import { newChannelView, useChat } from "@/store/chat";
 import { DEFAULT_SETTINGS, NOT_SAVED_NOTE, restoreSummary } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import type { ChatMessage } from "@/lib/twitch/types";
-import type { IrcMessage } from "@/lib/irc/parser";
+import { parseIrcLine, type IrcMessage } from "@/lib/irc/parser";
 
 const memory = new Map<string, string>();
 const tabMemory = new Map<string, string>();
@@ -54,6 +54,11 @@ function serverLine(id: string, ts: number, text: string): string {
 function serverAnswer(lines: string[], status = 200): Response {
   const error = status === 401 ? "unauthorized" : null;
   return new Response(JSON.stringify({ messages: lines, error, error_code: error }), { status });
+}
+
+/** The same line arriving on the live connection. */
+function receive(id: string, ts: number, text = "hi"): void {
+  (chat as unknown as { onReadMessage: (message: IrcMessage | null) => void }).onReadMessage(parseIrcLine(serverLine(id, ts, text)));
 }
 
 /** History on, a history server set, and its read token saved. */
@@ -115,11 +120,13 @@ function resetHistoryBookkeeping(): void {
     historyWriting: Map<string, Promise<void>>;
     historyFlushTimer: ReturnType<typeof setInterval> | null;
     historyTrimmedAt: number;
+    twitchTime: number;
   };
   internal.historyUnsaved.clear();
   internal.historyOnDisk.clear();
   internal.historyWriting.clear();
   internal.historyTrimmedAt = 0;
+  internal.twitchTime = 0;
   if (internal.historyFlushTimer) clearInterval(internal.historyFlushTimer);
   internal.historyFlushTimer = null;
 }
@@ -652,6 +659,7 @@ describe("chat controller view and history", () => {
   it("drops old lines from the saved logs soon after the start, then every few hours", async () => {
     const trim = vi.spyOn(platform, "trimChatHistory").mockResolvedValue();
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    receive("live-1", Date.now());
     (chat as unknown as { armHistoryFlush: () => void }).armHistoryFlush();
     await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
     expect(trim).toHaveBeenCalledTimes(1);
@@ -668,6 +676,71 @@ describe("chat controller view and history", () => {
     chat.updateSettings({ rememberChatHistory: false }, { keepSavedHistory: true });
     await vi.advanceTimersByTimeAsync(2 * HISTORY_TRIM_MS);
     expect(trim).toHaveBeenCalledTimes(3);
+  });
+
+  describe("when the PC clock is wrong", () => {
+    const HOUR = 60 * 60_000;
+    let trim: MockInstance<typeof platform.trimChatHistory>;
+
+    beforeEach(() => {
+      trim = vi.spyOn(platform, "trimChatHistory").mockResolvedValue();
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+      (chat as unknown as { armHistoryFlush: () => void }).armHistoryFlush();
+    });
+
+    /** Moves the PC clock, not the timers, and lets the next one run. */
+    async function moveClock(by: number): Promise<void> {
+      vi.setSystemTime(Date.now() + by);
+      await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+    }
+
+    it("a clock days ahead doesn't delete the saved logs", async () => {
+      const start = Date.now();
+      receive("live-1", start);
+      await moveClock(0);
+      expect(trim).toHaveBeenCalledTimes(1);
+
+      await moveClock(72 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(1);
+      // Twitch goes on sending the real time.
+      receive("live-2", start + HOUR);
+      await vi.advanceTimersByTimeAsync(2 * HISTORY_TRIM_MS);
+      expect(trim).toHaveBeenCalledTimes(1);
+
+      // Right again, and more than six hours after the last trim.
+      await moveClock(-72 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(2);
+    });
+
+    it("nothing is dropped before Twitch has sent a line, when only the PC clock is known", async () => {
+      await moveClock(72 * HOUR);
+      // A line without a time gets the PC clock's, so it says nothing about that clock.
+      (chat as unknown as { onReadMessage: (message: IrcMessage | null) => void }).onReadMessage(
+        parseIrcLine("@id=no-time;user-id=7 :ada!ada@ada.tmi.twitch.tv PRIVMSG #geckotown :hi"),
+      );
+      await moveClock(0);
+      expect(trim).not.toHaveBeenCalled();
+
+      await moveClock(-72 * HOUR);
+      receive("live-1", Date.now());
+      await moveClock(0);
+      expect(trim).toHaveBeenCalledTimes(1);
+    });
+
+    it("a clock put back doesn't hold up the next trim", async () => {
+      const start = Date.now();
+      receive("live-1", start);
+      // Less than a day ahead: close enough to trim, and that trim is dated tomorrow.
+      await moveClock(20 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(1);
+      await moveClock(-20 * HOUR);
+      expect(trim).toHaveBeenCalledTimes(2);
+      // Then every six hours, as always.
+      await vi.advanceTimersByTimeAsync(HISTORY_TRIM_MS - HISTORY_FLUSH_MS);
+      expect(trim).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(HISTORY_FLUSH_MS);
+      expect(trim).toHaveBeenCalledTimes(3);
+    });
   });
 
   describe("a write that takes a while", () => {

@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { config } from "@/lib/config";
 import { rememberUsers, type ActiveUser } from "@/lib/chat/activeUsers";
 import { historyBoundary, isHistoryBoundary, sanitizeHistory, trimLiveBuffer } from "@/lib/chat/history";
+import { isUsableTime } from "@/lib/chat/messageTime";
 import {
   HistoryServerError,
   OVERLAP_MS,
@@ -87,6 +88,8 @@ const RENEW_GAP_MS = 60_000;
 export const HISTORY_FLUSH_MS = 30_000;
 /** How often lines older than 48 hours are dropped from the saved logs while the app stays open. */
 export const HISTORY_TRIM_MS = 6 * 60 * 60_000;
+/** A PC clock further than this past Twitch's newest line may be wrong, so nothing is dropped by it. */
+const TRIM_CLOCK_MARGIN_MS = 24 * 60 * 60_000;
 const UPDATE_CHECK_GAP_MS = 6 * 60 * 60_000;
 /** Twitch message ids remembered per channel to drop a live line that already came in. */
 const SEEN_IDS_PER_CHANNEL = 2000;
@@ -197,6 +200,8 @@ class ChatController {
   private historyFlushTimer: ReturnType<typeof setInterval> | null = null;
   /** 0: not yet since the start, so the first flush also trims. */
   private historyTrimmedAt = 0;
+  /** Newest time Twitch put on a live line in this run. 0: none yet. */
+  private twitchTime = 0;
   private historyWriting = new Map<string, Promise<void>>();
   private exitFlushListening = false;
   private updateCheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -771,6 +776,9 @@ class ChatController {
   }
 
   private onReadMessage(message: IrcMessage): void {
+    // The tag itself: a line without one gets the PC clock's time, and that clock is what this is there to check.
+    const sentAt = Number(message.tags["tmi-sent-ts"]);
+    if (isUsableTime(sentAt) && sentAt > this.twitchTime) this.twitchTime = sentAt;
     const self = this.session?.login;
     switch (message.command) {
       case "PRIVMSG": {
@@ -1873,9 +1881,19 @@ class ChatController {
     if (this.historyFlushTimer || !get().settings.rememberChatHistory) return;
     this.historyFlushTimer = setInterval(() => {
       void this.flushSavedHistory();
-      // By the clock, not a second timer: a timer doesn't count the hours a PC sleeps.
-      if (Date.now() - this.historyTrimmedAt >= HISTORY_TRIM_MS) void this.trimSavedHistory();
+      if (this.trimDue()) void this.trimSavedHistory();
     }, HISTORY_FLUSH_MS);
+  }
+
+  /**
+   * By the clock, not a second timer: a timer doesn't count the hours a PC sleeps. But a trim deletes what is old by
+   * the PC clock, so under a wrong one it would delete everything: it waits until a live line shows the clock is right.
+   */
+  private trimDue(): boolean {
+    const now = Date.now();
+    if (!this.twitchTime || now - this.twitchTime > TRIM_CLOCK_MARGIN_MS) return false;
+    // Either way round: a clock that was put back leaves the last trim in the future.
+    return Math.abs(now - this.historyTrimmedAt) >= HISTORY_TRIM_MS;
   }
 
   private stopHistoryFlush(): void {
