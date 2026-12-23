@@ -4,6 +4,24 @@ What was done on ZooChattr, when, and why. Newest first. The [changelog](CHANGEL
 
 Dates are commit dates. A GitHub release can carry the next day's date, because GitHub shows UTC. Add a new entry at the top when a piece of work is finished.
 
+## 2026-12-23: things that failed without a word
+
+A full audit of the app found nothing critical. Five of its findings had something in common: something went wrong and the app said nothing. They are fixed in [#35](https://github.com/gecko-of-shadow/ZooChattr/pull/35), which isn't merged or released yet.
+
+- **What changed.** A connection that Twitch never welcomes is tried again. Quit in the tray works while the page is frozen. Chat that can't be saved is reported once. Leaving a channel ends its speech. A maximized window stays maximized after it was minimized.
+- **Decision: quit without asking when the page can't ask.** Quit was chosen on purpose, and a frozen page can't show the question. After 4 seconds without an answer the app quits.
+- **The review found a worse bug than some of the fixes cured.** The first version held a lock while it asked the window something, and closing the window at that moment could have hung the whole app. Lesson: never ask the window anything while holding a lock that the window's own thread also takes.
+- **Retry now could make things worse.** It left the silent socket open, and a browser opens one socket at a time to a server, so the next one waited for minutes.
+- **Tried in the real app:** Quit with a working page and a frozen one, and maximize, minimize and restart. **Not tried:** a real hotel login page, a full drive, and real Google speech.
+
+## 2026-12-23: Windows' own spell checker, and quieter tests
+
+Merged but not released.
+
+- **Spell check** uses the checker built into Windows, knows chat words, and shows its fixes above the message box ([#33](https://github.com/gecko-of-shadow/ZooChattr/pull/33)).
+- **The updater** no longer names its temporary folder after the second, so two updates side by side can't share one ([#32](https://github.com/gecko-of-shadow/ZooChattr/pull/32)).
+- **The updater's tests** opened terminal windows on the desktop of whoever ran them. They now use a stand-in program without a window ([#34](https://github.com/gecko-of-shadow/ZooChattr/pull/34)).
+
 ## 2026-12-22: the ranked bug list, released as 0.7.14
 
 Everything the review had left on its list, and the faults found while checking 0.7.13, went out together ([#30](https://github.com/gecko-of-shadow/ZooChattr/pull/30), [#31](https://github.com/gecko-of-shadow/ZooChattr/pull/31)). Each group was fixed in its own copy, each fix with a test that failed first where a test was possible, and reviewed by someone who hadn't written it.
