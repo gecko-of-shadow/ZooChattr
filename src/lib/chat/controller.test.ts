@@ -743,13 +743,49 @@ describe("chat controller view and history", () => {
     });
   });
 
+  it("leaving a channel saves the lines that weren't saved yet, so they are back when you add it again", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true });
+    const internal = chat as unknown as ServerInternals & { enqueue: (message: ChatMessage) => void };
+    vi.spyOn(internal.read, "join").mockImplementation(() => undefined);
+    internal.enqueue(line("geckotown", "saved in time"));
+    await chat.flushSavedHistory();
+
+    putMessage("geckotown", line("geckotown", "seen before leaving"));
+    putMessage("geckotown", { ...line("geckotown", "still sending", "send-1"), self: true, pending: "sending" });
+    putMessage("geckotown", line("geckotown", "the divider", "hist-boundary:geckotown"));
+    // The last one isn't even on screen yet.
+    internal.enqueue(line("geckotown", "just in"));
+    chat.removeChannel("geckotown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(parseLog(memory.get(HISTORY_KEY)).map((message) => message.text)).toEqual(["saved in time", "seen before leaving", "just in"]);
+
+    chat.addChannel("geckotown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useChat.getState().channels.geckotown.messages.map((message) => message.text).slice(0, 3)).toEqual([
+      "saved in time",
+      "seen before leaving",
+      "just in",
+    ]);
+  });
+
+  it("leaving a channel writes nothing while history is off", async () => {
+    seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: false });
+    putMessage("geckotown", line("geckotown", "private"));
+    chat.removeChannel("geckotown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(memory.has(HISTORY_KEY)).toBe(false);
+  });
+
   describe("a write that takes a while", () => {
     let finishWrite: () => void;
     let log: string[];
+    let written: string[];
 
     beforeEach(async () => {
       log = [];
+      written = [];
       vi.spyOn(platform, "appendChatHistory").mockImplementation(async (_channel, messages) => {
+        written.push(...(messages as ChatMessage[]).map((message) => message.text));
         log.push("write starts");
         await new Promise<void>((resolve) => (finishWrite = resolve));
         log.push("written");
@@ -781,6 +817,57 @@ describe("chat controller view and history", () => {
       finishWrite();
       await clearing;
       expect(log).toEqual(["write starts", "written", "wiped"]);
+    });
+
+    describe("when you leave the channel meanwhile", () => {
+      beforeEach(() => {
+        putMessage("geckotown", line("geckotown", "last words"));
+        chat.removeChannel("geckotown");
+      });
+
+      it("its last lines come after that write, once, and quitting waits for them", async () => {
+        const quitting = chat.flushSavedHistory().then(() => log.push("quit"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts"]);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts", "written", "write starts"]);
+        finishWrite();
+        await quitting;
+        expect(log).toEqual(["write starts", "written", "write starts", "written", "quit"]);
+        expect(written).toEqual(["slow", "last words"]);
+      });
+
+      it("adding it again reads the log only after they are in it", async () => {
+        vi.spyOn(platform, "loadChatHistory").mockImplementation(async () => void log.push("read"));
+        vi.spyOn((chat as unknown as ServerInternals).read, "join").mockImplementation(() => undefined);
+        chat.addChannel("geckotown");
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts", "written", "write starts", "written", "read"]);
+      });
+
+      it("Clear history still wipes them", async () => {
+        const clearing = chat.clearSavedHistory();
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await clearing;
+        expect(log).toEqual(["write starts", "written", "write starts", "written", "wiped"]);
+      });
+
+      it("turning history off still wipes the logs, and those lines are never written", async () => {
+        chat.updateSettings({ rememberChatHistory: false });
+        await vi.advanceTimersByTimeAsync(0);
+        finishWrite();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log).toEqual(["write starts", "written", "wiped"]);
+        expect(written).toEqual(["slow"]);
+      });
     });
   });
 

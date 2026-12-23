@@ -107,6 +107,12 @@ export interface ActionResult {
   error?: string;
 }
 
+/** The lines of a channel being left, and which of them are in its log already. */
+interface LeftLines {
+  messages: ChatMessage[];
+  saved: WeakSet<ChatMessage>;
+}
+
 /**
  * What came back for one channel: lines (null when nothing could be asked), where they came from, and why
  * your own history server failed, if it did (the public service may still have filled in).
@@ -1278,6 +1284,11 @@ class ChatController {
       return p.channel !== name;
     });
     this.flush();
+    const view = get().channels[name];
+    // Handed over here: the view is gone by the time the write gets its turn.
+    if (view && get().settings.rememberChatHistory) {
+      void this.appendUnsaved(name, { messages: view.messages, saved: this.historyOnDisk.get(name) ?? new WeakSet() });
+    }
     this.dropHistoryChannel(name);
     this.chatterLists.delete(name);
     this.seenIds.delete(name);
@@ -1726,6 +1737,8 @@ class ChatController {
     await Promise.all(
       channels.map(async (channel) => {
         try {
+          // Left and added again at once: its last lines may still be on their way to the log.
+          await this.historyWriting.get(channel);
           const raw = await platform.loadChatHistory(channel);
           const history = sanitizeHistory(raw);
           if (!history.length) return;
@@ -1917,9 +1930,9 @@ class ChatController {
     this.historyOnDisk.delete(channel);
   }
 
-  private async appendUnsaved(channel: string): Promise<void> {
+  private async appendUnsaved(channel: string, left?: LeftLines): Promise<void> {
     const previous = this.historyWriting.get(channel) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(() => this.appendUnsavedNow(channel));
+    const run = previous.catch(() => undefined).then(() => this.appendUnsavedNow(channel, left));
     this.historyWriting.set(channel, run);
     try {
       await run;
@@ -1928,13 +1941,13 @@ class ChatController {
     }
   }
 
-  private async appendUnsavedNow(channel: string): Promise<void> {
-    const view = get().channels[channel];
-    if (!view || !get().settings.rememberChatHistory) return;
-    let saved = this.historyOnDisk.get(channel);
+  private async appendUnsavedNow(channel: string, left?: LeftLines): Promise<void> {
+    const messages = left?.messages ?? get().channels[channel]?.messages;
+    if (!messages || !get().settings.rememberChatHistory) return;
+    let saved = left?.saved ?? this.historyOnDisk.get(channel);
     if (!saved) this.historyOnDisk.set(channel, (saved = new WeakSet()));
     const known = saved;
-    const batch = view.messages.filter((message) => !message.pending && !isHistoryBoundary(message) && !known.has(message));
+    const batch = messages.filter((message) => !message.pending && !isHistoryBoundary(message) && !known.has(message));
     if (!batch.length) return;
     try {
       await platform.appendChatHistory(channel, batch);
