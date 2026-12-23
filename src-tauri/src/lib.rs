@@ -57,8 +57,9 @@ fn show_main_window(app: &AppHandle) {
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
-        bring_on_screen(&window);
+        // Shown first: Windows doesn't take a new place for a maximized window while it's hidden.
         let _ = window.show();
+        bring_on_screen(&window);
         let _ = window.set_focus();
         report_main_seen(&window);
     }
