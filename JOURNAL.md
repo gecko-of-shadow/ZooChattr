@@ -4,12 +4,23 @@ What was done on ZooChattr, when, and why. Newest first. The [changelog](CHANGEL
 
 Dates are commit dates. A GitHub release can carry the next day's date, because GitHub shows UTC. Add a new entry at the top when a piece of work is finished.
 
+## 2026-12-22: 0.7.13 published
+
+The four long-run fixes are out ([#29](https://github.com/gecko-of-shadow/ZooChattr/pull/29)). The app that GitHub built was tried on a Windows 11 PC before and after the release, in copies kept apart from the installed one.
+
+- **Updating works on real Windows.** A 0.7.12 test copy found the published release on GitHub, installed it byte for byte, and kept its settings and saved chat. From a folder with an accented letter, or one named like `ZooChattr(1)`, 0.7.12 closes and doesn't come back. The release page says how to get past that once.
+- **The login held** for two simulated weeks with 84 renewals, against a stand-in for Twitch. 0.7.12 lost it in the same test.
+- **Seen once, cause unknown.** Right after one update the page froze for about four minutes, then went on by itself. 42 more starts didn't show it. The part that hung was WebView2's own browser process.
+- **The page can't tell when it's hidden.** With the window in the tray or minimized, WebView2 still reports the page as visible, so code that waits for `visibilitychange` never runs. The Rust side has to say it.
+- **Known when it went out:** a second look at the changes found three rare bugs that are new in 0.7.13. A PC clock set more than two days ahead deletes saved chat, a Twitch name change can show your own messages twice, and an update fails when another program started the app by a path that begins with `\\?\`. None was worth holding back the login fix. They come first in the next version.
+- **Still open:** a real login kept for weeks, and memory over several days.
+
 ## 2026-12-22: fresh review, 0.7.12 published, four long-run bugs fixed
 
 A full review of `main` found that the most serious bugs share one cause: the app was tested for minutes, but a tray app runs for days. The review reproduced its main findings by running the project's own code, on Linux rather than Windows.
 
 - **0.7.12 published.** The version had been merged on December 14, but nobody had pushed the tag, so users still got 0.7.11. A merged version is not a release until the tag is pushed.
-- **Four fixes merged for 0.7.13** ([#27](https://github.com/gecko-of-shadow/ZooChattr/pull/27), not released yet):
+- **Four fixes merged for 0.7.13** ([#27](https://github.com/gecko-of-shadow/ZooChattr/pull/27), released later that day):
   - Updating failed when the app sat in a folder with an accented letter, `&` or `^` in its path. The update script had the path written into it, and Windows reads such a script in an old character set. The script now holds no paths.
   - The update check ran on the window's own thread with no time limit, so a silent server could freeze the window. It now runs beside the window and gives up after 20 seconds.
   - Memory and saved chat logs grew until restart. The app now forgets lines that have left the list and trims the logs every 6 hours.
