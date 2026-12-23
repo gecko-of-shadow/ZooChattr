@@ -121,7 +121,11 @@ function resetHistoryBookkeeping(): void {
     historyFlushTimer: ReturnType<typeof setInterval> | null;
     historyTrimmedAt: number;
     twitchTime: number;
+    saveFailures: Map<string, number>;
+    saveWarned: boolean;
   };
+  internal.saveFailures.clear();
+  internal.saveWarned = false;
   internal.historyUnsaved.clear();
   internal.historyOnDisk.clear();
   internal.historyWriting.clear();
@@ -897,6 +901,134 @@ describe("chat controller view and history", () => {
     chat.removeChannel("geckotown");
     await vi.advanceTimersByTimeAsync(0);
     expect(memory.has(HISTORY_KEY)).toBe(false);
+  });
+
+  describe("a log that can't be written", () => {
+    const enqueue = (channel: string, text: string) =>
+      (chat as unknown as { enqueue: (message: ChatMessage) => void }).enqueue(line(channel, text));
+    let full: Set<string>;
+    let warned: ReturnType<typeof vi.spyOn>;
+    let good: ReturnType<typeof vi.spyOn>;
+    let gone: ReturnType<typeof vi.spyOn>;
+    const rounds = (n: number) => vi.advanceTimersByTimeAsync(n * HISTORY_FLUSH_MS);
+
+    beforeEach(() => {
+      full = new Set(["geckotown", "skinkstation"]);
+      vi.spyOn(platform, "appendChatHistory").mockImplementation(async (channel, messages) => {
+        if (full.has(channel)) throw new Error("There is not enough space on the disk.");
+        return messages.length;
+      });
+      gone = vi.spyOn(toast, "dismiss").mockReturnValue("");
+      warned = vi.spyOn(toast, "warning");
+      good = vi.spyOn(toast, "success");
+      seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown", "skinkstation"], channels: ["geckotown", "skinkstation"], remember: true });
+      enqueue("geckotown", "one");
+      enqueue("skinkstation", "two");
+    });
+
+    it("is said once, after a few tries, and again when it works", async () => {
+      await rounds(2);
+      expect(warned).not.toHaveBeenCalled();
+      await rounds(20);
+      expect(warned).toHaveBeenCalledTimes(1);
+      const [title, options] = warned.mock.calls[0] as [string, { description: string; duration: number }];
+      expect(title).toBe("Chat isn't being saved");
+      expect(options.description).toContain("There is not enough space on the disk.");
+      expect(options.duration).toBe(Number.POSITIVE_INFINITY);
+      full.delete("geckotown");
+      await rounds(1);
+      expect(good).not.toHaveBeenCalled();
+      full.clear();
+      await rounds(1);
+      expect(good).toHaveBeenCalledTimes(1);
+      expect(good.mock.calls[0][0]).toBe("Chat is being saved again");
+      // A new problem is a new message.
+      full.add("geckotown");
+      enqueue("geckotown", "three");
+      await rounds(4);
+      expect(warned).toHaveBeenCalledTimes(2);
+    });
+
+    it("says nothing about a single failure", async () => {
+      await rounds(1);
+      full.clear();
+      await rounds(5);
+      expect(warned).not.toHaveBeenCalled();
+      expect(good).not.toHaveBeenCalled();
+    });
+
+    it("doesn't wait for a channel you left, or for history you turned off", async () => {
+      await rounds(4);
+      full.delete("skinkstation");
+      chat.removeChannel("geckotown");
+      await rounds(1);
+      expect(good).toHaveBeenCalledTimes(1);
+      full.add("skinkstation");
+      enqueue("skinkstation", "three");
+      await rounds(4);
+      expect(warned).toHaveBeenCalledTimes(2);
+      vi.spyOn(platform, "clearChatHistory").mockResolvedValue();
+      chat.updateSettings({ rememberChatHistory: false });
+      await rounds(1);
+      expect(gone).toHaveBeenCalledTimes(2);
+      expect(good).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a warning about saving", () => {
+    const enqueue = (channel: string, text: string) =>
+      (chat as unknown as { enqueue: (message: ChatMessage) => void }).enqueue(line(channel, text));
+    const rounds = (n: number) => vi.advanceTimersByTimeAsync(n * HISTORY_FLUSH_MS);
+    let gone: ReturnType<typeof vi.spyOn>;
+    let warned: ReturnType<typeof vi.spyOn>;
+    let good: ReturnType<typeof vi.spyOn>;
+    /** Set: the next write of geckotown waits for it, and then fails. */
+    let held: Promise<void> | null;
+    let working: boolean;
+
+    beforeEach(async () => {
+      held = null;
+      working = false;
+      vi.spyOn(platform, "appendChatHistory").mockImplementation(async (channel, messages) => {
+        if (channel === "geckotown" && held) {
+          await held;
+          throw new Error("disk full");
+        }
+        if (!working) throw new Error("disk full");
+        return messages.length;
+      });
+      gone = vi.spyOn(toast, "dismiss").mockReturnValue("");
+      warned = vi.spyOn(toast, "warning");
+      good = vi.spyOn(toast, "success");
+      seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown", "skinkstation"], channels: ["geckotown", "skinkstation"], remember: true });
+      enqueue("geckotown", "one");
+      enqueue("skinkstation", "two");
+      await rounds(4);
+      expect(warned).toHaveBeenCalledTimes(1);
+    });
+
+    it("goes when a restored backup turns chat history off", async () => {
+      chat.updateSettings({ rememberChatHistory: false }, { keepSavedHistory: true });
+      expect(gone).toHaveBeenCalledTimes(1);
+      expect(good).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["leave its channel", () => chat.removeChannel("geckotown")],
+      ["turn chat history off", () => chat.updateSettings({ rememberChatHistory: false }, { keepSavedHistory: true })],
+    ])("doesn't stay when a write fails just after you %s", async (_, act) => {
+      let fail = () => {};
+      held = new Promise((resolve) => (fail = resolve));
+      await rounds(1);
+      act();
+      fail();
+      await vi.advanceTimersByTimeAsync(0);
+      working = true;
+      await rounds(2);
+      expect(gone).toHaveBeenCalledTimes(1);
+      const { saveFailures } = chat as unknown as { saveFailures: Map<string, number> };
+      expect([...saveFailures]).toEqual([]);
+    });
   });
 
   describe("a write that takes a while", () => {

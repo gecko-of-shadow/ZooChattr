@@ -11,13 +11,13 @@ mod webview_menu;
 
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{
-    AppHandle, Emitter, Manager, Monitor, Position, RunEvent, Size, State, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Listener, Manager, Monitor, Position, RunEvent, Size, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -47,6 +47,7 @@ struct AppState {
     allow_exit: AtomicBool,
     /// One shutdown flush and one 2s watchdog, even if close and exit both fire.
     exit_flush_started: AtomicBool,
+    quit_question: QuitQuestion,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -364,6 +365,31 @@ fn spell_suggest(language: String, word: String) -> Result<Vec<String>, String> 
     Err("Windows spell checking is only on Windows".into())
 }
 
+/// How long the page has to show the question. A busy page takes a moment; a frozen one never does.
+const QUIT_ANSWER_LIMIT: Duration = Duration::from_secs(4);
+
+/// The tray's Quit asks in the page. A page that hangs can't ask, and Quit would do nothing.
+#[derive(Default)]
+struct QuitQuestion {
+    asked: AtomicU64,
+    answered: AtomicU64,
+}
+
+impl QuitQuestion {
+    fn ask(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The page shows the question.
+    fn shown(&self) {
+        self.answered.store(self.asked.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+
+    fn is_shown(&self, question: u64) -> bool {
+        self.answered.load(Ordering::Relaxed) >= question
+    }
+}
+
 fn request_quit_confirm(app: &AppHandle) {
     // Settings disables main; a dead white Settings webview would swallow Quit forever.
     force_close_settings(app);
@@ -372,6 +398,15 @@ fn request_quit_confirm(app: &AppHandle) {
         let _ = window.set_enabled(true);
         let _ = window.emit("quit-requested", ());
     }
+    let question = app.state::<AppState>().quit_question.ask();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_ANSWER_LIMIT);
+        // You chose Quit, and the page can't ask if you're sure. Exiting still gives it 2 seconds to save the chat.
+        if !app.state::<AppState>().quit_question.is_shown(question) {
+            app.exit(0);
+        }
+    });
 }
 
 fn release_main_after_settings(app: &AppHandle) {
@@ -526,35 +561,37 @@ fn bring_on_screen(window: &WebviewWindow) {
     }
 }
 
-fn capture_window_geom(window: &WebviewWindow, state: &AppState) -> Option<storage::WindowGeom> {
-    let maximized = window.is_maximized().ok()?;
-    if maximized {
-        let mut normal = state.normal_geom.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(prev) = normal.as_mut() {
-            prev.maximized = true;
-            return Some(prev.clone());
-        }
-        let pos = window.outer_position().ok()?;
-        let size = window.outer_size().ok()?;
-        return Some(storage::WindowGeom {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
-            height: size.height,
-            maximized: true,
-        });
+/// What to save for a window that is now at `now`. `normal` is its last place while it was neither maximized nor minimized.
+/// It's locked only in here, where the window can't be asked anything: its thread answers, and that thread waits for
+/// this lock when the window closes.
+fn geom_to_save(
+    now: storage::WindowGeom,
+    minimized: bool,
+    normal: &Mutex<Option<storage::WindowGeom>>,
+) -> Option<storage::WindowGeom> {
+    // Minimized, Windows reports a tiny size far away, and never says that it was maximized.
+    if minimized {
+        return None;
     }
-    let pos = window.outer_position().ok()?;
-    let size = window.outer_size().ok()?;
-    let geom = storage::WindowGeom {
-        x: pos.x,
-        y: pos.y,
+    let mut normal = normal.lock().unwrap_or_else(|p| p.into_inner());
+    if now.maximized {
+        let place = normal.clone().unwrap_or_else(|| now.clone());
+        return Some(storage::WindowGeom { maximized: true, ..place });
+    }
+    *normal = Some(now.clone());
+    Some(now)
+}
+
+fn capture_window_geom(window: &WebviewWindow, state: &AppState) -> Option<storage::WindowGeom> {
+    let (at, size) = (window.outer_position().ok()?, window.outer_size().ok()?);
+    let now = storage::WindowGeom {
+        x: at.x,
+        y: at.y,
         width: size.width,
         height: size.height,
-        maximized: false,
+        maximized: window.is_maximized().ok()?,
     };
-    *state.normal_geom.lock().unwrap_or_else(|p| p.into_inner()) = Some(geom.clone());
-    Some(geom)
+    geom_to_save(now, window.is_minimized().ok()?, &state.normal_geom)
 }
 
 fn persist_window_geom(window: &WebviewWindow, state: &AppState) {
@@ -642,7 +679,10 @@ pub fn run() {
                 geom_save_after: Mutex::new(None),
                 allow_exit: AtomicBool::new(false),
                 exit_flush_started: AtomicBool::new(false),
+                quit_question: QuitQuestion::default(),
             });
+            let handle = app.handle().clone();
+            app.listen_any("quit-asked", move |_| handle.state::<AppState>().quit_question.shown());
             #[cfg(windows)]
             app.manage(spell::WindowsSpell::start());
 
@@ -790,6 +830,34 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quit_goes_ahead_only_when_the_page_did_not_ask() {
+        let quit = QuitQuestion::default();
+        let first = quit.ask();
+        assert!(!quit.is_shown(first));
+        quit.shown();
+        assert!(quit.is_shown(first));
+        // Quit chosen again while the question is open: the page has to answer that one too.
+        let second = quit.ask();
+        assert!(quit.is_shown(first));
+        assert!(!quit.is_shown(second));
+        quit.shown();
+        assert!(quit.is_shown(second));
+    }
+
+    #[test]
+    fn a_minimized_window_keeps_its_saved_place() {
+        let place = |x, width, maximized| storage::WindowGeom { x, y: 60, width, height: 700, maximized };
+        let normal = Mutex::new(None);
+        assert_eq!(geom_to_save(place(50, 900, false), false, &normal), Some(place(50, 900, false)));
+        // Maximized it goes back to the same place.
+        assert_eq!(geom_to_save(place(-8, 1936, true), false, &normal), Some(place(50, 900, true)));
+        // Minimized, Windows calls it neither maximized nor in its place. Nothing is saved, so the lines above stay.
+        assert_eq!(geom_to_save(place(-32000, 160, false), true, &normal), None);
+        assert_eq!(*normal.lock().unwrap(), Some(place(50, 900, false)));
+        assert_eq!(geom_to_save(place(-8, 1936, true), false, &normal), Some(place(50, 900, true)));
+    }
 
     #[test]
     fn the_page_is_told_only_when_the_window_goes_away_or_comes_back() {
