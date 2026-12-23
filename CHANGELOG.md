@@ -2,17 +2,17 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
-## [Unreleased]
+## [0.7.13] - 2026-12-23
 
 ### Fixed
 
-- Installing an update works when ZooChattr sits in a folder whose path has an accented or non-Latin letter, `&` or `^`. Before, Install closed the app and it did not come back. The version you update from does the installing, so from such a folder this fix has to be downloaded by hand once.
+- Installing an update works when ZooChattr sits in a folder whose path has an accented or non-Latin letter, `&` or `^`, or has no spaces but a `(`, `)`, `,`, `;` or `=` (such as `ZooChattr(1)`). Before, Install closed the app and it did not come back. The version you update from does the installing, so from such a folder this fix has to be downloaded by hand once.
 - The update check no longer freezes the window when GitHub stops answering. It gives up after 20 seconds, and a download that stands still gives up after 30. The window also keeps working while an update downloads.
 - Memory and saved chat no longer grow until you restart. ZooChattr stops remembering every line it ever saved, and lines older than 48 hours are removed from the saved logs every 6 hours instead of only at startup, including the logs of channels you left.
+- One damaged line no longer keeps a channel's whole saved chat from loading, and clearing the saved chat tells you when it fails.
 - You stay logged in. A Twitch login renewed at a bad moment (during the hourly login check, or just before the connection dropped) was thrown away, which logged you out about once a week.
-- Chat said while ZooChattr was closed is filled in again without a history server read token. When your own history server can't be asked (no read token saved, or it doesn't record that channel), ZooChattr now asks the public recent-messages service (recent-messages.robotty.de, 24 hours, newest 800 lines per channel). Before, the built-in history server address without a token silently skipped the fill. Switch it off in Settings → Account & history → Fill in from recent-messages.
 
-## [0.7.12] - 2026-12-15
+## [0.7.12] - 2026-12-22
 
 ### Fixed
 
@@ -20,7 +20,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - Sent messages can no longer carry line breaks into the IRC connection; line breaks become spaces.
 - Any history server on workers.dev is allowed, not only one specific address.
 
-## [0.7.11] - 2026-12-09
+## [0.7.11] - 2026-12-15
 
 ### Changed
 
@@ -168,6 +168,13 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - The unused `next-themes` dependency.
 - `export` on helpers that were only used in their own file (spell ranking data, grid-slot sanitizers, color hashing, history boundary prefix, fuzzy score and similar).
 
+[0.7.13]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.12...v0.7.13
+[0.7.12]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.11...v0.7.12
+[0.7.11]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.10...v0.7.11
+[0.7.10]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.9...v0.7.10
+[0.7.9]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.8...v0.7.9
+[0.7.8]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.7...v0.7.8
+[0.7.7]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.3...v0.7.4

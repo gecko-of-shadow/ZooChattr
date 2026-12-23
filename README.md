@@ -4,7 +4,7 @@
 
 A portable Windows 11 desktop app for reading several Twitch chats at once, old-school multi-channel IRC style, with a gecko soul. Log in with Twitch to chat back. Twitch, 7TV, BetterTTV and FrankerFaceZ emotes render inline.
 
-Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it talks to Twitch chat over the official IRC WebSocket and pulls emotes from the public emote APIs. Current version: **0.7.6**.
+Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it talks to Twitch chat over the official IRC WebSocket, pulls emotes from the public emote APIs, and fills in missed chat from the public [recent-messages](https://recent-messages.robotty.de/) service (you can switch that off). Current version: **0.7.13**.
 
 ## Features
 
@@ -45,9 +45,10 @@ Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it ta
 ### App and data
 
 - **Lives in the tray.** Closing the window keeps ZooChattr running in the system tray, so chats stay connected; the tray tooltip counts your mentions. Right-click the tray icon and choose Quit to exit (with a confirmation), or turn close-to-tray off in Settings. Opening the exe again brings the running copy back instead of starting a second one. Optional **Start with Windows** (off by default).
-- **Settings in the window.** The gear (or tray › Settings…) opens Settings inside the main window, so chat keeps running behind it. A search box finds any option; seven sections: Appearance, Chat & mentions, Emotes, Per channel, Window & startup, Account & history, About & data.
+- **Settings in the window.** The gear (or tray › Settings…) opens Settings inside the main window, so chat keeps running behind it. A search box finds any option; eight sections: Appearance, Chat & mentions, Emotes, Per channel, Text to speech, Window & startup, Account & history, About & data.
 - **Remembers you.** Channels, view, theme, favourites, window position and every preference survive restarts. Back them up to a JSON file, restore that file on another machine, or reset to defaults from Settings → About & data. Your Twitch login is never part of a backup. The window position is written after you finish dragging, not on every pixel. If `settings.json` can't be read, it is moved aside instead of being overwritten.
-- **Chat history.** Keeps about 48 hours of messages per channel in `ZooChattr-data/chat` so logs come back after you quit (on by default; toggle in Settings → Account & history). Optionally, chat missed while ZooChattr was closed fills in from a history server; its read token is pasted once in Settings → Account & history.
+- **Chat history.** Keeps about 48 hours of messages per channel in `ZooChattr-data/chat` so logs come back after you quit (on by default; toggle in Settings → Account & history). Chat missed while ZooChattr was closed is filled in from the free public service [recent-messages.robotty.de](https://recent-messages.robotty.de/), which keeps 24 hours and at most 800 lines per channel. That service learns which channels you open; to stop asking it, turn off **Fill in from recent-messages** in Settings → Account & history. If you run your own history server, paste its read token there and ZooChattr asks that one first.
+- **Text to speech.** Reads chat aloud with Google's Chirp 3 HD voices, for the channels you pick with the speaker button on each chat's header. Off by default. To use it, turn it on in Settings → Text to speech and add your own Google Cloud API key, which is kept in Windows Credential Manager. The chat it reads is sent to Google, and Google bills the key's project.
 - **Updates.** Checks GitHub for a newer portable build on launch and every few hours; Settings → About & data has a manual check. Before installing, the app checks that the download is a release of this repository and that its SHA-256 fingerprint matches the `.sha256` file published with it; if not, nothing changes. The old exe is kept as a backup until the new one has run for 30 seconds. Updating keeps your data folder.
 - **Portable.** One `.exe`, nothing to install. Settings live in a `ZooChattr-data` folder next to it.
 
@@ -143,12 +144,14 @@ npm run build:windows-cross
 
 Pushing a `v*` tag runs the [Release workflow](.github/workflows/release.yml): it builds the exe on Windows, runs `npm test`, and attaches the zip and its `.sha256` fingerprint to a new GitHub release with generated notes. Older releases are not deleted.
 
-1. Bump the version in `package.json` and `src-tauri/Cargo.toml` (`tauri.conf.json` reads it from `package.json`). The workflow fails if the tag and the zip name don't match.
-2. Commit, tag and push:
+1. Bump the version in `package.json`, `package-lock.json` (two places), `src-tauri/Cargo.toml` and the `zoochattr` entry of `src-tauri/Cargo.lock`. `tauri.conf.json` reads it from `package.json`. The workflow fails if the tag and the zip name don't match.
+2. In `CHANGELOG.md`, turn `[Unreleased]` into the new version with its date and add its compare link at the bottom. Update the version at the top of this README.
+3. Merge to `main`, wait for its checks, then tag what is on GitHub's `main` and push that one tag (`git push --tags` would also push any other tag you have locally):
 
    ```bash
-   git tag vX.Y.Z
-   git push && git push --tags
+   git fetch origin
+   git tag -a vX.Y.Z -m "vX.Y.Z" origin/main
+   git push origin refs/tags/vX.Y.Z
    ```
 
 The commit and tag carry your git name and email. To keep your real email out of the public history, set `git config --global user.email` to your GitHub noreply address first (GitHub → Settings → Emails, and turn on **Keep my email addresses private**).
