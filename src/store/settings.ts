@@ -463,8 +463,11 @@ export function makeBackup(settings: Settings): SettingsBackup {
   return { zoochattr: 1, savedAt: new Date().toISOString(), settings };
 }
 
-/** Reads a backup file (or a bare settings object). Returns null when it isn't one of ours. */
-export function readBackup(text: string): Settings | null {
+/**
+ * Reads a backup file (or a bare settings object). A setting it doesn't have, because it is older than the setting,
+ * stays as it is in `current`. Returns null when it isn't one of ours.
+ */
+export function readBackup(text: string, current: Settings): Settings | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -474,14 +477,26 @@ export function readBackup(text: string): Settings | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
   if (obj.zoochattr === 1) {
-    return obj.settings && typeof obj.settings === "object" ? sanitizeSettings(obj.settings) : null;
+    return obj.settings && typeof obj.settings === "object" ? overCurrent(obj.settings as Record<string, unknown>, current) : null;
   }
   // A bare settings.json is fine too, but "version" / "mode" / "channels" are in lots of files;
   // insist on keys only ZooChattr writes so a stray package.json can't reset everything.
   const keys = Object.keys(obj);
   const known = keys.filter((k) => k in DEFAULT_SETTINGS && !GENERIC_KEYS.has(k));
   const legacy = typeof obj.fontSize === "string";
-  return known.length >= 2 || (legacy && keys.includes("skin")) ? sanitizeSettings(obj) : null;
+  return known.length >= 2 || (legacy && keys.includes("skin")) ? overCurrent(obj, current) : null;
+}
+
+/**
+ * `saved` over the settings in use. An old file has some settings in an older form (`fontSize`; a history server without
+ * its on/off switch). sanitizeSettings reads that only when today's form is missing, so today's value must not be there.
+ */
+function overCurrent(saved: Record<string, unknown>, current: Settings): Settings {
+  const base: Partial<Settings> = { ...current };
+  if (typeof saved.fontSize === "string" && saved.fontSize in LEGACY_FONT) delete base.textSize;
+  if ("historyServer" in saved) delete base.historyServerOff;
+  const tts = saved.tts && typeof saved.tts === "object" ? { ...current.tts, ...saved.tts } : current.tts;
+  return sanitizeSettings({ ...base, ...saved, tts });
 }
 
 const GENERIC_KEYS = new Set(["version", "mode", "channels", "gridChannels", "focused"]);

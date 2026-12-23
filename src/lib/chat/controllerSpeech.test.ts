@@ -9,7 +9,7 @@ import { ttsEngine } from "@/lib/tts/live";
 import { DEFAULT_TTS_SETTINGS, type TtsSettings } from "@/lib/tts/settings";
 import { KEY_CHECK_TEXT } from "@/lib/tts/usage";
 import { newChannelView, useChat } from "@/store/chat";
-import { DEFAULT_SETTINGS, type Settings } from "@/store/settings";
+import { DEFAULT_SETTINGS, readBackup, type Settings } from "@/store/settings";
 
 const SETTINGS_KEY = "zoochattr.settings";
 /** The settings file, in the browser's stand-in for it. */
@@ -465,5 +465,15 @@ describe("what reading chat aloud costs", () => {
     expect(useChat.getState().settings.ttsUsage).toEqual({ "2026-12": 5 });
     chat.resetPreferences();
     expect(useChat.getState().settings.ttsUsage).toEqual({ "2026-12": 5 });
+  });
+
+  it("a backup from before text to speech leaves its settings as they are, in the file too", async () => {
+    setTts({ chatterVoices: [{ login: "tokaytom", voice: "Puck" }], ignoredUsers: ["noisy"], monthlyLimit: 500 });
+    const { tts, zebra } = useChat.getState().settings;
+    const { tts: _tts, ttsUsage: _count, ...older } = { ...DEFAULT_SETTINGS, zebra: !zebra };
+    chat.restoreBackup(readBackup(JSON.stringify({ zoochattr: 1, settings: older }), useChat.getState().settings)!);
+    await settle();
+    expect(useChat.getState().settings).toMatchObject({ zebra: !zebra, tts });
+    expect(savedSettings()).toMatchObject({ zebra: !zebra, tts });
   });
 });

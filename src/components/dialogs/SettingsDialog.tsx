@@ -1122,7 +1122,7 @@ function BackupRow() {
   };
 
   const restoreText = (text: string, source: string) => {
-    const settings = readBackup(text);
+    const settings = readBackup(text, useChat.getState().settings);
     if (!settings) {
       toast.error(`That ${source} isn't a ZooChattr settings backup.`);
       return;
