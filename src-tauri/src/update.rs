@@ -27,6 +27,15 @@ const HELPER_EXIT_TRIES: u32 = 120;
 /// One try a second. A virus scanner usually lets go of a fresh exe within a few seconds.
 #[cfg(windows)]
 const HELPER_PLACE_TRIES: u32 = 10;
+/// cmd usually ends within 0.2 seconds when it refuses a script, but it took a full second once on a busy PC.
+#[cfg(windows)]
+const HELPER_REFUSAL_LIMIT: Duration = Duration::from_secs(2);
+#[cfg(windows)]
+const HELPER_REFUSED: &str =
+    "Windows wouldn't run the update helper. Nothing was changed. Download the new version from Releases instead.";
+/// Written beside the exe. It deletes itself when it's done.
+#[cfg(windows)]
+const HELPER_FILE: &str = "zoochattr-update.cmd";
 /// GitHub gets this long to answer the update check, slow lines included.
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
 /// The zip may take long on a slow line, but it may not stand still for longer than this.
@@ -248,7 +257,7 @@ fn find_exe_in_zip(archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>) -> Result<usi
 }
 
 /// Downloads the portable zip and schedules a swap of the running exe, keeping ZooChattr-data.
-/// Returns after spawning the helper; the process should then exit. Blocking: call it off the window's thread.
+/// Returns once the helper is running; the process should then exit. Blocking: call it off the window's thread.
 pub fn apply_update(download_url: &str) -> Result<(), String> {
     if !crate::verify::updates_allowed() {
         return Err("Updates are off in verify mode. Nothing was downloaded.".into());
@@ -418,10 +427,43 @@ fn windows_helper_script(exit_tries: u32, place_tries: u32) -> String {
     )
 }
 
+/// Starts the helper and makes sure that it runs. If it doesn't, nothing half-done stays beside the exe.
 #[cfg(windows)]
 fn write_and_spawn_windows_helper(current_exe: &Path, new_exe: &Path) -> Result<(), String> {
     let script = windows_helper_script(HELPER_EXIT_TRIES, HELPER_PLACE_TRIES);
-    start_windows_helper(current_exe, new_exe, &script).map(|_| ())
+    // The helper asks the same way: Windows lets nobody write to an exe that runs. `append` wouldn't tell, because Rust
+    // then asks for less, and Windows allows that.
+    let in_use = fs::OpenOptions::new().write(true).open(current_exe).is_err();
+    let started = start_windows_helper(current_exe, new_exe, &script).and_then(|mut helper| {
+        // An app that runs under another name, beside the ZooChattr.exe being replaced, has to close at once. The
+        // helper doesn't wait for it, and a new version that finds it still open quits again.
+        if !in_use {
+            return Ok(());
+        }
+        // cmd starts even when it then refuses to run the script. The app would close now and not come back. A helper
+        // that works can't have ended this soon, because it waits for the app to let go of its exe.
+        std::thread::sleep(HELPER_REFUSAL_LIMIT);
+        match helper.try_wait() {
+            Ok(Some(_)) => Err(HELPER_REFUSED.to_string()),
+            _ => Ok(()),
+        }
+    });
+    if started.is_err() {
+        let _ = fs::remove_file(current_exe.with_file_name(HELPER_FILE));
+        let _ = fs::remove_file(new_exe);
+    }
+    started
+}
+
+/// `path` without a leading `\\?\`: cmd can't run a script through such a path. The app has one when another program
+/// started it that way.
+#[cfg(windows)]
+fn plain_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else { return path.to_path_buf() };
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}").into();
+    }
+    text.strip_prefix(r"\\?\").unwrap_or(text).into()
 }
 
 #[cfg(windows)]
@@ -429,14 +471,14 @@ fn start_windows_helper(current_exe: &Path, new_exe: &Path, script: &str) -> Res
     use std::{os::windows::process::CommandExt, process::Stdio};
     /// The helper gets a console without a window.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let helper = current_exe.with_file_name("zoochattr-update.cmd");
+    let helper = current_exe.with_file_name(HELPER_FILE);
     fs::write(&helper, script).map_err(|err| format!("Couldn't write the update helper: {err}"))?;
     // cmd fills in the variable itself and runs the file as one quoted name. Any path put on this line directly would
     // be split at a `&`, and `start` can't run a script from such a folder at all. /D and /V:OFF: no autorun commands,
     // and `!` stays a normal character, whatever this PC's cmd settings are.
     Command::new("cmd")
         .raw_arg("/D /E:ON /V:OFF /S /C \"\"%ZOOCHATTR_UPDATE_HELPER%\"\"")
-        .env("ZOOCHATTR_UPDATE_HELPER", &helper)
+        .env("ZOOCHATTR_UPDATE_HELPER", plain_path(&helper))
         .env("ZOOCHATTR_UPDATE_EXE", current_exe)
         .env("ZOOCHATTR_UPDATE_NEW", new_exe)
         .env("ZOOCHATTR_UPDATE_BAK", current_exe.with_extension("exe.bak"))
@@ -935,6 +977,85 @@ mod swap_tests {
     fn characters_with_a_meaning_in_cmd_work() {
         updates_in("cmdchars", "a & b ^ c %PATH% !d!");
         updates_in("nospace", "a&b^(c);d,e=f'g`h+i@j#k$l~m[n]{o}");
+    }
+
+    #[test]
+    fn a_path_in_the_long_form_works() {
+        let mut rig = Rig::new("longform");
+        // What the app sees as its own path when another program started it that way.
+        for path in [&mut rig.current, &mut rig.new] {
+            *path = format!(r"\\?\{}", path.display()).into();
+        }
+        rig.start_helper(10, 3);
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
+    }
+
+    #[test]
+    fn cmd_gets_the_plain_form_of_a_path() {
+        for (path, plain) in [
+            (r"\\?\C:\Zoé & Max\zoochattr-update.cmd", r"C:\Zoé & Max\zoochattr-update.cmd"),
+            (r"\\?\UNC\server\share\Zoo\zoochattr-update.cmd", r"\\server\share\Zoo\zoochattr-update.cmd"),
+            (r"C:\Zoo\zoochattr-update.cmd", r"C:\Zoo\zoochattr-update.cmd"),
+            (r"\\server\share\Zoo\zoochattr-update.cmd", r"\\server\share\Zoo\zoochattr-update.cmd"),
+        ] {
+            assert_eq!(plain_path(Path::new(path)).as_os_str(), plain);
+        }
+    }
+
+    /// Takes this right away from everyone: S-1-1-0 is Everyone, under any Windows language.
+    fn deny_everyone(path: &Path, right: &str) {
+        let rule = format!("*S-1-1-0:({right})");
+        let done = Command::new("icacls").arg(path).args(["/deny", &rule]).output().unwrap();
+        assert!(done.status.success());
+    }
+
+    #[test]
+    fn a_helper_that_windows_refuses_to_run_is_an_error() {
+        let rig = Rig::new("refused");
+        let mut app = rig.run_old_app(10);
+        // It can be written but not read. cmd starts, says "Access is denied" to nobody, and ends.
+        fs::write(&rig.helper, "").unwrap();
+        deny_everyone(&rig.helper, "RD");
+        let started = write_and_spawn_windows_helper(&rig.current, &rig.new);
+        assert_eq!(started, Err(HELPER_REFUSED.to_string()), "the app would close now, and not come back");
+        rig.assert_old_kept();
+        assert!(!rig.new.exists(), "the .new file must not stay behind");
+        assert!(!rig.helper.exists(), "the script must not stay behind");
+        let _ = app.kill();
+        let _ = app.wait();
+    }
+
+    #[test]
+    fn a_helper_that_cant_be_written_leaves_no_new_exe() {
+        let rig = Rig::new("unwritten");
+        fs::create_dir(&rig.helper).unwrap();
+        assert!(write_and_spawn_windows_helper(&rig.current, &rig.new).is_err());
+        rig.assert_old_kept();
+        assert!(!rig.new.exists(), "the .new file must not stay behind");
+    }
+
+    #[test]
+    fn an_app_under_another_name_closes_at_once() {
+        // It runs as "ZooChattr (2).exe", say, beside the ZooChattr.exe that gets replaced. Nothing runs that one, so
+        // the helper starts the new version after a second, and it quits again if the app is still open.
+        let rig = Rig::new("othername");
+        assert_eq!(write_and_spawn_windows_helper(&rig.current, &rig.new), Ok(()));
+        // The app closes now. That has to be before the swap.
+        rig.assert_old_kept();
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
+    }
+
+    #[test]
+    fn a_working_helper_is_not_taken_for_a_refused_one() {
+        let rig = Rig::in_folder("working", "Zoé & Max ^ 100% (été)");
+        let mut app = rig.run_old_app(5);
+        assert_eq!(write_and_spawn_windows_helper(&rig.current, &rig.new), Ok(()));
+        rig.assert_old_kept();
+        app.wait().unwrap();
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
     }
 
     #[test]
