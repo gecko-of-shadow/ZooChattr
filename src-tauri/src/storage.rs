@@ -538,7 +538,7 @@ pub fn clear_chat_history(data: &DataDir, channel: Option<&str>) -> Result<(), S
 const WINDOW_FILE: &str = "window.json";
 
 /// Last known main-window placement (physical pixels).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowGeom {
     pub x: i32,
@@ -561,6 +561,55 @@ impl WindowGeom {
             && self.y > -16_000
             && self.x < 16_000
             && self.y < 16_000
+    }
+
+    /// The same window in the middle of the primary monitor, no larger than that monitor's work area, when too little
+    /// of its title bar is on any monitor to grab it (its monitor was unplugged). `None`: leave the window alone.
+    pub fn brought_on_screen(&self, screens: &[Screen], primary: Screen) -> Option<WindowGeom> {
+        let known = !screens.is_empty() && primary.width > 0 && primary.height > 0;
+        if !known || screens.iter().any(|screen| screen.can_grab(self)) {
+            return None;
+        }
+        let width = self.width.min(primary.width);
+        let height = self.height.min(primary.height);
+        Some(WindowGeom {
+            x: primary.x + ((primary.width - width) / 2) as i32,
+            y: primary.y + ((primary.height - height) / 2) as i32,
+            width,
+            height,
+            maximized: self.maximized,
+        })
+    }
+}
+
+/// A monitor's work area (the screen without the taskbar) in physical pixels, and its scaling (1.5 = 150 %).
+#[derive(Debug, Clone, Copy)]
+pub struct Screen {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+}
+
+/// The part of a title bar the mouse can drag, in pixels at 100 % scaling: right of the icon, left of the three buttons
+/// and below the edge that resizes. `GRAB` is how much of it has to show, both ways.
+const DRAG_LEFT: f64 = 28.0;
+const BUTTONS: f64 = 146.0;
+const DRAG_TOP: f64 = 9.0;
+const DRAG_BOTTOM: f64 = 31.0;
+const GRAB: f64 = 8.0;
+
+impl Screen {
+    fn can_grab(&self, window: &WindowGeom) -> bool {
+        let shows = |from: f64, to: f64, start: i32, size: u32| {
+            let start = f64::from(start);
+            to.min(start + f64::from(size)) - from.max(start) >= GRAB * self.scale
+        };
+        let (left, top) = (f64::from(window.x), f64::from(window.y));
+        let right = left + f64::from(window.width);
+        shows(left + DRAG_LEFT * self.scale, right - BUTTONS * self.scale, self.x, self.width)
+            && shows(top + DRAG_TOP * self.scale, top + DRAG_BOTTOM * self.scale, self.y, self.height)
     }
 }
 
@@ -837,6 +886,114 @@ mod tests {
             maximized: false,
         };
         assert!(!far.looks_usable());
+    }
+
+    fn window_at(x: i32, y: i32, width: u32, height: u32) -> WindowGeom {
+        WindowGeom { x, y, width, height, maximized: false }
+    }
+
+    /// The work area above a 48 px taskbar (at 100 %).
+    fn screen_at(x: i32, y: i32, width: u32, height: u32, scale: f64) -> Screen {
+        Screen { x, y, width, height: height - (48.0 * scale) as u32, scale }
+    }
+
+    #[test]
+    fn a_window_on_an_unplugged_monitor_comes_back_to_the_primary() {
+        let primary = screen_at(0, 0, 1920, 1080, 1.0);
+        let second = screen_at(1920, 0, 1920, 1080, 1.0);
+        let window = window_at(2300, 120, 1200, 800);
+        assert_eq!(window.brought_on_screen(&[primary, second], primary), None);
+        // Middle of the 1920 x 1032 that the taskbar leaves free.
+        assert_eq!(window.brought_on_screen(&[primary], primary), Some(window_at(360, 116, 1200, 800)));
+        // The same with a monitor that stood left of the primary one, or above it.
+        for (x, y) in [(-1500, 120), (300, -900)] {
+            assert_eq!(window_at(x, y, 1200, 800).brought_on_screen(&[primary], primary), Some(window_at(360, 116, 1200, 800)));
+        }
+    }
+
+    #[test]
+    fn a_window_on_a_monitor_left_of_the_primary_stays() {
+        let primary = screen_at(0, 0, 1920, 1080, 1.0);
+        let left = screen_at(-2560, -300, 2560, 1440, 1.0);
+        for window in [window_at(-2560, -300, 1200, 800), window_at(-1300, 200, 1200, 800), window_at(-2000, -100, 900, 1200)] {
+            assert_eq!(window.brought_on_screen(&[primary, left], primary), None, "{window:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_the_user_chose_stays_as_long_as_the_title_bar_can_be_grabbed() {
+        let primary = screen_at(0, 0, 1920, 1080, 1.0);
+        let second = screen_at(1920, 0, 1920, 1080, 1.0);
+        for (window, why) in [
+            (window_at(1500, 100, 1200, 800), "across both monitors"),
+            (window_at(3700, 100, 1200, 800), "mostly past the right edge"),
+            (window_at(-1000, 100, 1200, 800), "mostly past the left edge"),
+            (window_at(200, 1010, 1200, 800), "only the title bar shows above the taskbar"),
+            (window_at(200, -8, 1200, 800), "a little above the top edge"),
+            (window_at(0, 0, 3840, 1032), "as wide as both monitors"),
+        ] {
+            assert_eq!(window.brought_on_screen(&[primary, second], primary), None, "{why}");
+        }
+        for (window, why) in [
+            (window_at(3835, 100, 1200, 800), "a sliver at the right edge"),
+            (window_at(3805, 100, 1200, 800), "only its icon at the right edge"),
+            (window_at(-1080, 100, 1200, 800), "only its buttons at the left edge"),
+            (window_at(200, 1032, 1200, 800), "the title bar is under the taskbar"),
+            (window_at(200, -40, 1200, 800), "the title bar is above the top edge"),
+        ] {
+            assert!(window.brought_on_screen(&[primary, second], primary).is_some(), "{why}");
+        }
+    }
+
+    #[test]
+    fn scaling_counts_when_the_title_bar_is_measured() {
+        // 4K at 200 %: everything in the window is twice as many pixels, the title bar too.
+        let sharp = screen_at(0, 0, 3840, 2160, 2.0);
+        let plain = screen_at(3840, 0, 1920, 1080, 1.0);
+        assert_eq!(window_at(400, -44, 2400, 1600).brought_on_screen(&[sharp, plain], sharp), None);
+        // 60 px at its right edge are more than the icon at 100 %, but not at 200 %.
+        assert_eq!(window_at(5700, 300, 1200, 800).brought_on_screen(&[sharp, plain], sharp), None);
+        assert_eq!(window_at(3780, 300, 2400, 1600).brought_on_screen(&[sharp], sharp), Some(window_at(720, 232, 2400, 1600)));
+        // From the plain monitor, unplugged: it comes to the sharp one with the size it had.
+        assert_eq!(window_at(4000, 50, 1200, 800).brought_on_screen(&[sharp], sharp), Some(window_at(1320, 632, 1200, 800)));
+        // And from the sharp one to the plain one, now the primary at 0,0: cut down to what fits.
+        let plain = screen_at(0, 0, 1920, 1080, 1.0);
+        assert_eq!(window_at(-3000, 50, 2400, 1000).brought_on_screen(&[plain], plain), Some(window_at(0, 16, 1920, 1000)));
+    }
+
+    #[test]
+    fn a_window_larger_than_the_screen_is_cut_down_only_when_it_has_to_move() {
+        let primary = screen_at(0, 0, 1920, 1080, 1.0);
+        assert_eq!(window_at(0, 0, 2560, 1400).brought_on_screen(&[primary], primary), None);
+        assert_eq!(window_at(2000, 0, 2560, 1400).brought_on_screen(&[primary], primary), Some(window_at(0, 0, 1920, 1032)));
+        // A taskbar on the left: the work area doesn't start at 0,0.
+        let beside = Screen { x: 80, y: 0, width: 1840, height: 1080, scale: 1.0 };
+        assert_eq!(window_at(2000, 0, 2560, 1400).brought_on_screen(&[beside], beside), Some(window_at(80, 0, 1840, 1080)));
+    }
+
+    #[test]
+    fn a_maximized_window_stays_maximized_on_the_primary() {
+        let primary = screen_at(0, 0, 1920, 1080, 1.0);
+        let second = screen_at(1920, 0, 1920, 1080, 1.0);
+        // What is saved for a maximized window is the place it goes back to.
+        let window = WindowGeom { maximized: true, ..window_at(2300, 120, 1200, 800) };
+        assert_eq!(window.brought_on_screen(&[primary, second], primary), None);
+        assert_eq!(
+            window.brought_on_screen(&[primary], primary),
+            Some(WindowGeom { maximized: true, ..window_at(360, 116, 1200, 800) }),
+        );
+        // While it is maximized its border lies a few pixels outside the monitor.
+        assert_eq!(window_at(1912, -8, 1936, 1048).brought_on_screen(&[primary, second], primary), None);
+    }
+
+    #[test]
+    fn a_window_is_left_alone_when_no_monitor_is_reported() {
+        let window = window_at(2300, 120, 1200, 800);
+        let primary = screen_at(0, 0, 1920, 1080, 1.0);
+        assert_eq!(window.brought_on_screen(&[], primary), None);
+        // Windows answers with an empty rectangle when the primary monitor just went away.
+        let nothing = Screen { x: 0, y: 0, width: 0, height: 0, scale: 1.0 };
+        assert_eq!(window.brought_on_screen(&[nothing], nothing), None);
     }
 
     #[test]

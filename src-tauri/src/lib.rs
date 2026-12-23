@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{
-    AppHandle, Emitter, Manager, Position, RunEvent, Size, State, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, Monitor, Position, RunEvent, Size, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -57,6 +57,7 @@ fn show_main_window(app: &AppHandle) {
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
+        bring_on_screen(&window);
         let _ = window.show();
         let _ = window.set_focus();
         report_main_seen(&window);
@@ -451,6 +452,38 @@ fn apply_saved_geom(window: &WebviewWindow, geom: &storage::WindowGeom) {
     }
 }
 
+/// Where a window goes when its monitor is no longer there; see `WindowGeom::brought_on_screen`. `None`: it can stay.
+fn brought_on_screen(app: &AppHandle, geom: &storage::WindowGeom) -> Option<storage::WindowGeom> {
+    let screen = |monitor: &Monitor| {
+        let area = monitor.work_area();
+        storage::Screen {
+            x: area.position.x,
+            y: area.position.y,
+            width: area.size.width,
+            height: area.size.height,
+            scale: monitor.scale_factor(),
+        }
+    };
+    let screens: Vec<_> = app.available_monitors().ok()?.iter().map(screen).collect();
+    geom.brought_on_screen(&screens, screen(&app.primary_monitor().ok()??))
+}
+
+/// A monitor can go away while the window sits in the tray, and then the window would come back out of sight.
+fn bring_on_screen(window: &WebviewWindow) {
+    let app = window.app_handle();
+    let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        return;
+    };
+    let now = storage::WindowGeom { x: at.x, y: at.y, width: size.width, height: size.height, maximized: false };
+    if brought_on_screen(app, &now).is_none() {
+        return;
+    }
+    // For a maximized window this is the place it goes back to, which can be on a monitor that is still there.
+    if let Some(geom) = capture_window_geom(window, &app.state::<AppState>()) {
+        apply_saved_geom(window, &brought_on_screen(app, &geom).unwrap_or(geom));
+    }
+}
+
 fn capture_window_geom(window: &WebviewWindow, state: &AppState) -> Option<storage::WindowGeom> {
     let maximized = window.is_maximized().ok()?;
     if maximized {
@@ -548,7 +581,8 @@ pub fn run() {
         .setup(|app| {
             update::forget_old_exe_later();
             let data = storage::resolve_data_dir(app.handle());
-            let saved_geom = storage::load_window_geom(&data);
+            let saved_geom =
+                storage::load_window_geom(&data).map(|geom| brought_on_screen(app.handle(), &geom).unwrap_or(geom));
             let webview_dir = data.portable.then(|| data.path.join("webview"));
             if verify::enabled() {
                 let _ = std::fs::write(data.path.join("verify-guard.txt"), verify::guard_note());
