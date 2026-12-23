@@ -71,6 +71,44 @@ afterEach(() => {
 });
 
 describe("IrcConnection", () => {
+  it.each([
+    ["never opens", () => undefined],
+    ["opens and then says nothing", (socket: FakeSocket) => socket.open()],
+    ["answers, but never welcomes", (socket: FakeSocket) => (socket.open(), socket.receive(":tmi.twitch.tv CAP * ACK :twitch.tv/tags"))],
+  ])("tries again when Twitch %s", async (_, behave) => {
+    const { conn, statuses } = setup();
+    conn.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const silent = last();
+    behave(silent);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(statuses).toEqual(["connecting"]);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(conn.status).toBe("reconnecting");
+    expect(silent.readyState).toBe(3);
+    // The banner's Retry now works from here, and a welcome ends it.
+    conn.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).not.toBe(silent);
+    last().open();
+    last().receive(":tmi.twitch.tv 001 gecko :Welcome, GLHF!");
+    // Longer than the wait for a welcome, shorter than the first ping.
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(conn.status).toBe("connected");
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it("doesn't come back by itself when it's stopped while waiting for the welcome", async () => {
+    const { conn } = setup();
+    conn.start();
+    await vi.advanceTimersByTimeAsync(0);
+    last().open();
+    conn.stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(conn.status).toBe("closed");
+  });
+
   it("logs in with one IRC line per frame and joins only after the welcome", async () => {
     const { conn } = setup();
     conn.join("xqc");

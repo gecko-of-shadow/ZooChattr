@@ -14,10 +14,12 @@ export function QuitConfirmDialog() {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     void (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
+      const { emit, listen } = await import("@tauri-apps/api/event");
       if (cancelled) return;
       unlisten = await listen("quit-requested", () => {
         useUi.setState({ quitConfirmOpen: true });
+        // Without this answer ZooChattr quits by itself in a moment: a page that hangs can't ask.
+        void emit("quit-asked");
       });
     })();
     return () => {

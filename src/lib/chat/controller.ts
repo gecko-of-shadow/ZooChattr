@@ -91,6 +91,9 @@ const LOGIN_RETRY_MS = 15_000;
 const RENEW_GAP_MS = 60_000;
 /** How often a busy channel appends the lines still only in memory. */
 export const HISTORY_FLUSH_MS = 30_000;
+/** Saves of one channel that have to fail in a row before it's said. One is tried every 30 seconds. */
+const SAVE_FAILURES_SAID = 3;
+const SAVE_TOAST = "chat-not-saved";
 /** How often lines older than 48 hours are dropped from the saved logs while the app stays open. */
 export const HISTORY_TRIM_MS = 6 * 60 * 60_000;
 /** A PC clock further than this past Twitch's newest line may be wrong, so nothing is dropped by it. */
@@ -225,6 +228,9 @@ class ChatController {
   private lastMentionSoundAt = 0;
   /** Channels whose in-memory lines are ahead of the log file. */
   private historyUnsaved = new Set<string>();
+  /** Channels whose last save failed, and how many times in a row. */
+  private saveFailures = new Map<string, number>();
+  private saveWarned = false;
   /**
    * Lines already in each channel's log file. Held weakly, so a line that scrolls out of memory is forgotten here
    * too. A line that changes (a deletion) becomes a new object, so the new version is saved again.
@@ -1349,7 +1355,8 @@ class ChatController {
       if (p.channel === name) clearTimeout(p.timer);
       return p.channel !== name;
     });
-    this.flush();
+    // Also shows and saves the lines that weren't on screen yet.
+    this.stopReading((m) => m.channel === name);
     const view = get().channels[name];
     // Handed over here: the view is gone by the time the write gets its turn.
     if (view && get().settings.rememberChatHistory) {
@@ -1373,7 +1380,8 @@ class ChatController {
       const gridChannels = clearPaneOf(s.gridChannels, name);
       const gridParked = s.gridParked.filter((c) => c !== name);
       const fallback = channels[Math.min(Math.max(index, 0), channels.length - 1)] ?? null;
-      return { channels, gridChannels, gridParked, focused: s.focused === name ? fallback : s.focused };
+      const tts = s.tts.channels.includes(name) ? { ...s.tts, channels: s.tts.channels.filter((c) => c !== name) } : s.tts;
+      return { channels, gridChannels, gridParked, tts, focused: s.focused === name ? fallback : s.focused };
     });
     if (useUi.getState().armedComposer === name) useUi.setState({ armedComposer: null });
   }
@@ -1749,6 +1757,7 @@ class ChatController {
   }
 
   private forgetShownHistory(): void {
+    for (const channel of [...this.saveFailures.keys()]) this.saveSettled(channel, false);
     this.rememberClear();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
@@ -2168,6 +2177,7 @@ class ChatController {
   }
 
   private dropHistoryChannel(channel: string): void {
+    this.saveSettled(channel, false);
     this.historyUnsaved.delete(channel);
     this.historyOnDisk.delete(channel);
   }
@@ -2194,9 +2204,35 @@ class ChatController {
     try {
       await platform.appendChatHistory(channel, batch);
       for (const message of batch) known.add(message);
-    } catch {
+    } catch (err) {
       this.historyUnsaved.add(channel);
+      // The lines of a channel you left aren't tried again.
+      if (!left) this.saveFailed(channel, err);
+      return;
     }
+    this.saveSettled(channel, true);
+  }
+
+  /** The lines stay in memory and are tried again. Said only when that keeps failing: a virus scanner can hold a log for a moment. */
+  private saveFailed(channel: string, err: unknown): void {
+    const failures = (this.saveFailures.get(channel) ?? 0) + 1;
+    this.saveFailures.set(channel, failures);
+    if (failures < SAVE_FAILURES_SAID || this.saveWarned) return;
+    this.saveWarned = true;
+    toast.warning("Chat isn't being saved", {
+      id: SAVE_TOAST,
+      description: `${errorText(err)} ZooChattr keeps trying. Until it works, new chat is lost when you quit.`,
+      duration: Number.POSITIVE_INFINITY,
+      closeButton: true,
+    });
+  }
+
+  /** Nothing of this channel waits for a save any more: it was `saved`, or its history is no longer wanted. */
+  private saveSettled(channel: string, saved: boolean): void {
+    if (!this.saveFailures.delete(channel) || this.saveFailures.size || !this.saveWarned) return;
+    this.saveWarned = false;
+    toast.dismiss(SAVE_TOAST);
+    if (saved) toast.success("Chat is being saved again");
   }
 
   /** Append lines that are still only in memory. Quit, update, and shutdown call this too. */
@@ -2238,6 +2274,7 @@ class ChatController {
 
   private async forgetAllHistory(): Promise<void> {
     this.rememberClear();
+    for (const channel of [...this.saveFailures.keys()]) this.saveSettled(channel, false);
     this.stopHistoryFlush();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();

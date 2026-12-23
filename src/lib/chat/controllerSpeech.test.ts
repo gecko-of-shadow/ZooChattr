@@ -173,6 +173,24 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("leaving a channel", () => {
+  it("ends its speech: the line being read stops, the waiting ones aren't sent, and it isn't read when you come back", async () => {
+    say("zoo", "ada", "zoo 1");
+    say("zoo", "bob", "zoo 2");
+    say("den", "cat", "den 1");
+    await paint();
+    answer();
+    await settle();
+    expect(played).toEqual(["zoo 1"]);
+    say("zoo", "dee", "not shown yet");
+    chat.removeChannel("zoo");
+    await settle();
+    await readToTheEnd();
+    expect(sent).toEqual(["zoo 1", "den 1"]);
+    expect(useChat.getState().settings.tts.channels).toEqual(["den"]);
+  });
+});
+
 describe("reading chat aloud while moderators remove messages", () => {
   it("skips a waiting message that was removed, and reads the others", async () => {
     say("zoo", "ada", "first");

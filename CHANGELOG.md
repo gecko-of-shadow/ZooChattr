@@ -15,6 +15,11 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 
 ### Fixed
 
+- Chat no longer hangs on "Connecting…" when Twitch takes the connection and then never answers. ZooChattr tries again after 20 seconds.
+- Quit in the tray menu works while the page is frozen. If ZooChattr can't ask whether you're sure, it quits by itself after a few seconds.
+- When chat can't be saved, for example because the drive is full, a message says so, and another one says when it works again.
+- Leaving a channel ends its text to speech. Before, lines that were waiting were still sent to Google and read out.
+- A maximized window stays maximized at the next start, also after you minimized it.
 - Two copies of ZooChattr on one PC that install an update in the same second no longer get in each other's way. One of them could end up with a damaged exe.
 
 ## [0.7.14] - 2026-12-23
