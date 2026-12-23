@@ -655,6 +655,20 @@ describe("starting with a saved login", () => {
     expect(chat.send(CHANNEL, "back")).toEqual({ ok: true });
   });
 
+  it("comes back by itself when reading is refused after you log out in the middle of a renewal", async () => {
+    await startApp(twitch.login());
+    twitch.refreshMs = 20_000;
+    server.refusing = "everyone";
+    breakConnections();
+    await vi.advanceTimersByTimeAsync(5_000);
+    void chat.logout();
+    await vi.advanceTimersByTimeAsync(1_000);
+    server.refusing = "nobody";
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await chatFor(30)).toBe(30);
+    expect(useChat.getState().auth.status).toBe("anonymous");
+  });
+
   it.each([
     ["logging out", () => chat.logout(), 1],
     ["logging in again", () => chat.completeLogin(twitch.login()), 2],

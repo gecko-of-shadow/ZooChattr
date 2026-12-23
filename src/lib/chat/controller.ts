@@ -566,7 +566,11 @@ class ChatController {
    * was only just renewed), reading goes on without it and the login is tried again every 15 seconds.
    */
   private async recoverAuth(): Promise<void> {
-    if (this.recoveringAuth) return;
+    if (this.recoveringAuth) {
+      // The renewal under way may end without reconnecting, if you log out meanwhile. When it helps, it ends this timer.
+      this.retryLogin("Retrying login", LOGIN_RETRY_MS);
+      return;
+    }
     if (!this.session) {
       this.retryLogin("Retrying anonymously", 5_000);
       return;
