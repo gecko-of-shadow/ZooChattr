@@ -1548,7 +1548,7 @@ export function SettingsBody({
                   <ClientIdField />
                 </Searchable>
               </Group>
-              <Group section="Account & history" ids={["history", "history-server", "clear-history"]} title="Chat history">
+              <Group section="Account & history" ids={["history", "history-server", "public-history", "clear-history"]} title="Chat history">
                 <Searchable section="Account & history" id="history">
                   <ToggleRow
                     id="pref-chat-history"
