@@ -9,12 +9,14 @@ const HOUR = 60 * 60_000;
 const TOKEN_LIFE = 4 * HOUR;
 
 interface Internals {
+  booted: boolean;
   session: Session | null;
   refreshing: Promise<Session | null> | null;
   recoveringAuth: boolean;
-  read: { restart: (reason: string) => void };
+  read: { restart: (reason: string) => void; stop: () => void };
   startWrite: () => void;
   armFollows: () => void;
+  flush: () => void;
   freshSession: () => Promise<Session | null>;
   validateHourly: () => Promise<void>;
   onHelixPollUnauthorized: () => Promise<void>;
@@ -33,6 +35,10 @@ class FakeTwitch {
   refreshes = 0;
   validateMs = 40;
   refreshMs = 100;
+  /** The account's name now. */
+  name = "me";
+  /** Which requests get a 503, by the token they carry. */
+  down: (token: string) => boolean = () => false;
 
   login(): Session {
     const pair = this.issue();
@@ -54,6 +60,11 @@ class FakeTwitch {
     return { access_token: `access-${n}`, refresh_token: `refresh-${n}`, expires_in: TOKEN_LIFE / 1000, scope: ["chat:read", "chat:edit"] };
   }
 
+  /** Whether chat and the API take this access token now. */
+  takes(token: string): boolean {
+    return (this.access.get(token) ?? 0) > Date.now();
+  }
+
   /** Still good for another renewal. */
   canRenew(session: Session | null): boolean {
     return !!session?.refreshToken && this.refresh.has(session.refreshToken);
@@ -64,9 +75,11 @@ class FakeTwitch {
     if (input.endsWith("/oauth2/validate")) {
       const token = (init.headers as Record<string, string>).Authorization.replace("OAuth ", "");
       const left = (this.access.get(token) ?? 0) - Date.now();
+      const down = this.down(token);
       await new Promise((resolve) => setTimeout(resolve, this.validateMs));
+      if (down) return answer(503, { message: "service unavailable" });
       if (left <= 0) return answer(401, { message: "invalid access token" });
-      return answer(200, { client_id: "cid", login: "me", user_id: "42", scopes: ["chat:read", "chat:edit"], expires_in: Math.floor(left / 1000) });
+      return answer(200, { client_id: "cid", login: this.name, user_id: "42", scopes: ["chat:read", "chat:edit"], expires_in: Math.floor(left / 1000) });
     }
     if (input.endsWith("/oauth2/token")) {
       this.refreshes++;
@@ -77,6 +90,81 @@ class FakeTwitch {
     }
     return answer(200, { data: [] });
   };
+}
+
+const CHANNEL = "geckotown";
+
+/** Twitch chat as far as logging in, reading and sending go. The token says who you are, not the name sent with it. */
+class FakeChat {
+  /** Every login tried, with its token (null: anonymous). */
+  readonly logins: { at: number; token: string | null }[] = [];
+  readonly sockets = new Set<FakeSocket>();
+  private lines = 0;
+
+  constructor(private readonly twitch: FakeTwitch) {}
+
+  receive(from: FakeSocket, line: string): void {
+    const [command, target = ""] = line.split(" ");
+    if (command === "PASS") from.token = target.startsWith("oauth:") ? target.slice(6) : null;
+    if (command === "NICK") {
+      this.logins.push({ at: Date.now(), token: from.token });
+      const taken = from.token === null || this.twitch.takes(from.token);
+      from.say(taken ? ":tmi.twitch.tv 001 you :Welcome, GLHF!" : ":tmi.twitch.tv NOTICE * :Login authentication failed");
+    }
+    if (command === "JOIN") {
+      from.channels.add(target);
+      from.say(`@room-id=1 :tmi.twitch.tv ROOMSTATE ${target}`);
+    }
+    if (command === "PING") from.say(":tmi.twitch.tv PONG tmi.twitch.tv :zoochattr");
+    if (command === "PRIVMSG") {
+      from.say(`@display-name=${this.twitch.name} :tmi.twitch.tv USERSTATE ${target}`);
+      this.say(this.twitch.name, line.slice(line.indexOf(":") + 1), from);
+    }
+  }
+
+  /** Somebody's line, for every connection in the channel but the one it came from. */
+  say(login: string, text: string, from?: FakeSocket): void {
+    const line = `@id=line-${++this.lines} :${login}!${login}@${login}.tmi.twitch.tv PRIVMSG #${CHANNEL} :${text}`;
+    for (const socket of this.sockets) if (socket !== from && socket.channels.has(`#${CHANNEL}`)) socket.say(line);
+  }
+}
+
+/** The app's end of one connection to it. Everything takes 30 ms to arrive. */
+class FakeSocket {
+  readyState = 0;
+  token: string | null = null;
+  readonly channels = new Set<string>();
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(private readonly server: FakeChat) {
+    server.sockets.add(this);
+    this.later(() => {
+      this.readyState = 1;
+      this.onopen?.();
+    });
+  }
+
+  send(data: string): void {
+    this.later(() => this.server.receive(this, data.trim()));
+  }
+
+  say(line: string): void {
+    this.later(() => this.onmessage?.({ data: `${line}\r\n` }));
+  }
+
+  close(): void {
+    this.readyState = 3;
+    this.server.sockets.delete(this);
+  }
+
+  private later(run: () => void): void {
+    setTimeout(() => {
+      if (this.readyState !== 3) run();
+    }, 30);
+  }
 }
 
 describe("staying logged in", () => {
@@ -263,5 +351,80 @@ describe("staying logged in", () => {
       if (!internal.session || !twitch.canRenew(internal.session)) loggedOut.push(start);
     }
     expect(loggedOut).toEqual([]);
+  });
+});
+
+describe("starting with a saved login", () => {
+  let twitch: FakeTwitch;
+  let server: FakeChat;
+  let stored: Session | null;
+
+  /** The real start-up and the real chat connections, then two seconds of running. */
+  async function startApp(saved: Session): Promise<void> {
+    stored = saved;
+    void chat.boot();
+    await vi.advanceTimersByTimeAsync(2_000);
+  }
+
+  const shown = (text: string) => useChat.getState().channels[CHANNEL].messages.filter((m) => m.text === text);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { addEventListener: () => undefined });
+    vi.stubGlobal("document", { hasFocus: () => true, addEventListener: () => undefined, hidden: false });
+    twitch = new FakeTwitch();
+    server = new FakeChat(twitch);
+    vi.stubGlobal("fetch", vi.fn(twitch.fetch));
+    vi.stubGlobal("WebSocket", function connect() {
+      return new FakeSocket(server);
+    });
+    vi.spyOn(platform, "loadSettings").mockResolvedValue({
+      ...DEFAULT_SETTINGS,
+      channels: [CHANNEL],
+      rememberChatHistory: false,
+      publicRecentMessages: false,
+    });
+    vi.spyOn(platform, "saveSettings").mockResolvedValue(undefined);
+    vi.spyOn(platform, "loadSession").mockImplementation(async () => stored);
+    vi.spyOn(platform, "saveSession").mockImplementation(async (session) => {
+      stored = session;
+    });
+    vi.spyOn(platform, "clearSession").mockImplementation(async () => {
+      stored = null;
+    });
+    internal.booted = false;
+  });
+
+  afterEach(async () => {
+    // Stops everything this test started. The other tests use the same controller.
+    await chat.logout();
+    internal.read.stop();
+    internal.flush();
+    internal.refreshing = null;
+    internal.booted = false;
+    useChat.setState({ auth: { status: "anonymous" }, settings: DEFAULT_SETTINGS, channels: {}, ready: false });
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows your own lines once when you renamed your account while the PC was off", async () => {
+    const saved = { ...twitch.login(), login: "old_name" };
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    await startApp(saved);
+    expect(chat.send(CHANNEL, "hello")).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(shown("hello")).toEqual([expect.objectContaining({ login: "me", self: true })]);
+    expect(useChat.getState().auth).toMatchObject({ status: "logged_in", login: "me" });
+  });
+
+  it("keeps the renewed login when Twitch doesn't say the name after it", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = (token) => token === "access-2";
+    await startApp(saved);
+    expect(internal.session).toMatchObject({ accessToken: "access-2", login: "me" });
+    expect(stored?.refreshToken).toBe("refresh-2");
+    expect(chat.send(CHANNEL, "hello")).toEqual({ ok: true });
   });
 });

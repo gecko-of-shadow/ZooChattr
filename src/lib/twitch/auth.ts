@@ -150,8 +150,8 @@ export async function refreshSession(session: Session): Promise<Session | null> 
   if (res.status === 400 || res.status === 401) return null;
   if (!res.ok) throw new Error(`Couldn't refresh login: ${await readError(res)}`);
   const tokens = (await res.json()) as TokenResponse;
-  // The old refresh token is spent now, so nothing may come between this answer and saving it. The next hourly check
-  // notices a changed name.
+  // The old refresh token is spent now, so nothing may come between this answer and saving it. A changed name isn't
+  // part of it: the start-up asks for that once this is saved, and later on the hourly check notices it.
   return {
     ...session,
     accessToken: tokens.access_token,

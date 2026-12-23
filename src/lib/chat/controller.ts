@@ -467,7 +467,9 @@ class ChatController {
       const refreshed = await refreshSession(session);
       if (refreshed) {
         await this.persistSession(refreshed);
-        return refreshed;
+        // Saved first, then asked: the account may have been renamed since, and the renewal doesn't say so.
+        const now = await validateToken(refreshed.accessToken).catch(() => null);
+        return now ? withAnswer(refreshed, now) : refreshed;
       }
       await platform.clearSession().catch(() => undefined);
       return null;
