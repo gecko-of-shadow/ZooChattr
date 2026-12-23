@@ -397,7 +397,7 @@ function WordListField({
   useEffect(() => setDraft(saved.join("\n")), [saved]);
   const commit = () => {
     const next = parseWordList(draft);
-    if (next.join("\n") !== saved.join("\n")) chat.updateSettings({ [setting]: next });
+    if (next.join("\n") !== saved.join("\n")) chat.saveWordList(setting, next);
     else setDraft(next.join("\n"));
   };
   return (

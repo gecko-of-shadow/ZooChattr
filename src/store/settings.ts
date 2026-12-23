@@ -304,6 +304,8 @@ const pick = <T extends string | number>(value: unknown, allowed: readonly T[], 
 const bool = (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback);
 
 const MAX_LIST = 200;
+/** Dictionary, highlight words, blocked emotes: more than anyone types, few enough to check on every message. */
+export const MAX_WORDS = 5000;
 /** Favourites are picked one click at a time; emote fans collect a lot of them. */
 const MAX_FAVOURITES = 2000;
 
@@ -320,9 +322,9 @@ function cleanWordList(value: unknown, max = MAX_LIST): string[] {
   return Array.from(out);
 }
 
-/** Textarea text, one entry per line (spaces and commas also separate), to a clean list. */
+/** Textarea text, one entry per line (spaces and commas also separate), to a clean list. All of it: `saveWordList` says what doesn't fit. */
 export function parseWordList(text: string): string[] {
-  return cleanWordList(text.split(/[\n,\s]+/));
+  return cleanWordList(text.split(/[\n,\s]+/), Infinity);
 }
 
 /** Older builds saved "sm" / "md" / "lg". */
@@ -422,7 +424,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     emoteSize: pick(input.emoteSize, [1, 1.5, 2] as const, DEFAULT_SETTINGS.emoteSize),
     emoteAnimation: pick(input.emoteAnimation, ["always", "hover", "never"] as const, DEFAULT_SETTINGS.emoteAnimation),
     overlayEmotes: bool(input.overlayEmotes, DEFAULT_SETTINGS.overlayEmotes),
-    blockedEmotes: cleanWordList(input.blockedEmotes),
+    blockedEmotes: cleanWordList(input.blockedEmotes, MAX_WORDS),
     rememberEmotes: bool(input.rememberEmotes, DEFAULT_SETTINGS.rememberEmotes),
     tabComplete: bool(input.tabComplete, DEFAULT_SETTINGS.tabComplete),
     emotePicker: bool(input.emotePicker, DEFAULT_SETTINGS.emotePicker),
@@ -431,12 +433,12 @@ export function sanitizeSettings(raw: unknown): Settings {
     pickerFolded: cleanWordList(input.pickerFolded),
     pickerTab: pick(input.pickerTab, PICKER_TABS, DEFAULT_SETTINGS.pickerTab),
     recentEmotes: cleanWordList(input.recentEmotes, MAX_RECENT_EMOTES),
-    highlightWords: cleanWordList(input.highlightWords),
+    highlightWords: cleanWordList(input.highlightWords, MAX_WORDS),
     mentionSound: bool(input.mentionSound, DEFAULT_SETTINGS.mentionSound),
     mentionSoundCooldown: clampMentionCooldown(input.mentionSoundCooldown),
     showDeleted: bool(input.showDeleted, DEFAULT_SETTINGS.showDeleted),
     spellCheck: bool(input.spellCheck, DEFAULT_SETTINGS.spellCheck),
-    spellDictionary: cleanWordList(input.spellDictionary),
+    spellDictionary: cleanWordList(input.spellDictionary, MAX_WORDS),
     spellLanguage: sanitizeSpellLanguage(input.spellLanguage),
     channelOverrides: cleanChannelOverrides(input.channelOverrides),
     tts: sanitizeTtsSettings(input.tts),

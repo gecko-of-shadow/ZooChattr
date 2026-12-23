@@ -55,6 +55,7 @@ import type { Badge, ChatMessage } from "@/lib/twitch/types";
 import { newChannelView, useChat, type ChannelView } from "@/store/chat";
 import {
   DEFAULT_SETTINGS,
+  MAX_WORDS,
   NOT_SAVED_NOTE,
   fitGridToView,
   focusOnGrid,
@@ -1644,6 +1645,18 @@ class ChatController {
     }
     this.saveDirty = true;
     void this.persistSettings();
+  }
+
+  /** Saves a word list from Settings or the message box. Words past the limit aren't kept, so it names them. */
+  saveWordList(setting: "highlightWords" | "blockedEmotes" | "spellDictionary", words: string[]): void {
+    this.updateSettings({ [setting]: words.slice(0, MAX_WORDS) });
+    const left = words.slice(MAX_WORDS);
+    if (!left.length) return;
+    const list = { highlightWords: "list of highlight words", blockedEmotes: "list of blocked emotes", spellDictionary: "dictionary" }[setting];
+    const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
+    toast.warning(`Your ${list} is full`, {
+      description: `It holds ${MAX_WORDS} words. Not saved: ${left.slice(0, 3).join(", ")}${more}. Remove some words in Settings to make room.`,
+    });
   }
 
   /** The speaker button on a chat's header: read this chat aloud, or stop. */

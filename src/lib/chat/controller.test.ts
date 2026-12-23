@@ -325,6 +325,23 @@ describe("chat controller view and history", () => {
     expect(JSON.parse(memory.get(SETTINGS_KEY) ?? "{}")).toMatchObject({ channels: ["a"] });
   });
 
+  it("a full word list keeps its words and names the ones that didn't fit", () => {
+    const warning = vi.spyOn(toast, "warning");
+    const full = Array.from({ length: 5000 }, (_, i) => `word${i}`);
+    chat.saveWordList("spellDictionary", full);
+    expect(warning).not.toHaveBeenCalled();
+
+    chat.saveWordList("spellDictionary", [...full, "gecko"]);
+    expect(useChat.getState().settings.spellDictionary).toEqual(full);
+    expect(sanitizeSettings(JSON.parse(memory.get(SETTINGS_KEY) ?? "{}")).spellDictionary).toEqual(full);
+    expect(warning.mock.calls[0][0]).toBe("Your dictionary is full");
+    expect(warning.mock.calls[0][1]?.description).toBe("It holds 5000 words. Not saved: gecko. Remove some words in Settings to make room.");
+
+    chat.saveWordList("highlightWords", [...full, "a", "b", "c", "d", "e"]);
+    expect(warning.mock.calls[1][0]).toBe("Your list of highlight words is full");
+    expect(warning.mock.calls[1][1]?.description).toContain("Not saved: a, b, c and 2 more.");
+  });
+
   it("the Settings toggle still wipes saved logs, as its hint says", async () => {
     await seedSavedLog();
     chat.updateSettings({ rememberChatHistory: false });

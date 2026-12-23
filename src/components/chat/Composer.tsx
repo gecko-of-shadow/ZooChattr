@@ -669,7 +669,7 @@ export function Composer({ channel, compact = false }: { channel: string | null;
                     onAdd={() => {
                       const word = spellMenu.span.word;
                       const exists = spellDictionary.some((entry) => entry.toLowerCase() === word.toLowerCase());
-                      if (!exists) chat.updateSettings({ spellDictionary: [...spellDictionary, word] });
+                      if (!exists) chat.saveWordList("spellDictionary", [...spellDictionary, word]);
                       closeSpellMenu();
                     }}
                     onIgnore={() => {

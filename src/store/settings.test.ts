@@ -246,6 +246,16 @@ describe("word lists", () => {
   it("splits on lines, commas and spaces", () => {
     expect(parseWordList("gecko\nlizard, newt  frog\n\n")).toEqual(["gecko", "lizard", "newt", "frog"]);
   });
+
+  it("the dictionary, highlight words and blocked emotes are all there after a restart", () => {
+    const words = Array.from({ length: 1000 }, (_, i) => `word${i}`);
+    const saved = JSON.parse(JSON.stringify({ spellDictionary: words, highlightWords: words, blockedEmotes: words }));
+    const loaded = sanitizeSettings(saved);
+    expect(loaded.spellDictionary).toEqual(words);
+    expect(loaded.highlightWords).toEqual(words);
+    expect(loaded.blockedEmotes).toEqual(words);
+    expect(parseWordList(words.join("\n"))).toEqual(words);
+  });
 });
 
 describe("focusOnGrid (the focused pane)", () => {
