@@ -24,6 +24,7 @@ interface Internals {
   onHelixPollUnauthorized: () => Promise<void>;
   pollAuthRetryAt: number;
   loginSlow: boolean;
+  exitFlushListening: boolean;
   renewedAt: number;
   refusedToken: string | null;
 }
@@ -38,6 +39,7 @@ function forgetLogin(): void {
     recoveringAuth: false,
     pollAuthRetryAt: 0,
     loginSlow: false,
+    exitFlushListening: false,
     renewedAt: 0,
     refusedToken: null,
   } satisfies Partial<Internals>);
@@ -215,6 +217,23 @@ class FakeSocket {
     setTimeout(() => {
       if (this.readyState !== 3) run();
     }, 30);
+  }
+}
+
+/** Tauri's events, for the app's real listeners: what a window sends, it hears too. */
+class FakeEvents {
+  private readonly heard = new Map<string, ((event: object) => void)[]>();
+
+  readonly internals = {
+    transformCallback: (callback: unknown) => callback,
+    invoke: async (command: string, args: { event: string; handler: (event: object) => void }) => {
+      if (command === "plugin:event|listen") this.heard.set(args.event, [...(this.heard.get(args.event) ?? []), args.handler]);
+      if (command === "plugin:event|emit") this.send(args.event);
+    },
+  };
+
+  send(event: string): void {
+    for (const handler of this.heard.get(event) ?? []) handler({ event });
   }
 }
 
@@ -405,6 +424,7 @@ describe("staying logged in", () => {
 describe("starting with a saved login", () => {
   let twitch: FakeTwitch;
   let server: FakeChat;
+  let events: FakeEvents;
   let stored: Session | null;
 
   /** The real start-up and the real chat connections, then two seconds of running. */
@@ -412,6 +432,19 @@ describe("starting with a saved login", () => {
     stored = saved;
     void chat.boot();
     await vi.advanceTimersByTimeAsync(2_000);
+  }
+
+  /** Quits as Rust does: it asks the page first, and ends the app after 2 seconds whatever the page does. */
+  async function quit(): Promise<{ after: number; saved: Session | null }> {
+    await vi.dynamicImportSettled();
+    const asked = Date.now();
+    const ends: { after: number; saved: Session | null }[] = [];
+    const end = async () => void ends.push({ after: Date.now() - asked, saved: stored });
+    vi.spyOn(platform, "finishExit").mockImplementation(end);
+    events.send("flush-history");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await end();
+    return ends[0];
   }
 
   const shown = (text: string) => useChat.getState().channels[CHANNEL].messages.filter((m) => m.text === text);
@@ -436,7 +469,9 @@ describe("starting with a saved login", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.stubGlobal("window", { addEventListener: () => undefined });
+    events = new FakeEvents();
+    vi.stubGlobal("window", { addEventListener: () => undefined, __TAURI_INTERNALS__: events.internals });
+    vi.spyOn(platform, "isTauri", "get").mockReturnValue(true);
     vi.stubGlobal("document", { hasFocus: () => true, addEventListener: () => undefined, hidden: false });
     twitch = new FakeTwitch();
     server = new FakeChat(twitch);
@@ -749,5 +784,44 @@ describe("starting with a saved login", () => {
     void chat.pullSessionFromDisk();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(internal.session?.accessToken).toBe("access-2");
+  });
+
+  it("saves the renewed login before the app ends when you quit in the middle of the renewal", async () => {
+    await startApp(twitch.login());
+    twitch.refreshMs = 1_500;
+    await vi.advanceTimersByTimeAsync(TOKEN_LIFE - 5 * 60_000);
+    for (let i = 0; i < 1_000 && !internal.refreshing; i++) await vi.advanceTimersByTimeAsync(100);
+    expect(twitch.refreshes).toBe(1);
+    const { saved } = await quit();
+    expect(saved?.refreshToken).toBe("refresh-2");
+    expect(twitch.canRenew(saved)).toBe(true);
+  });
+
+  it("saves the renewed login before the app ends when you quit during a slow start", async () => {
+    const expired = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.refreshMs = 9_500;
+    await startApp(expired);
+    await vi.advanceTimersByTimeAsync(6_500);
+    const { saved } = await quit();
+    expect(saved?.refreshToken).toBe("refresh-2");
+    expect(twitch.canRenew(saved)).toBe(true);
+  });
+
+  it("quits at once when no login is being renewed", async () => {
+    await startApp(twitch.login());
+    expect(await quit()).toMatchObject({ after: 0 });
+  });
+
+  it("quits as soon as a renewal has failed", async () => {
+    const expired = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = () => true;
+    twitch.refreshMs = 1_000;
+    await startApp(expired);
+    for (let i = 0; i < 1_000 && !internal.refreshing; i++) await vi.advanceTimersByTimeAsync(100);
+    const { after, saved } = await quit();
+    expect(after).toBeLessThanOrEqual(1_000);
+    expect(saved).toEqual(expired);
   });
 });

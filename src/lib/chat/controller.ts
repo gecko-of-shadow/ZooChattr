@@ -1926,6 +1926,8 @@ class ChatController {
       const { listen } = await import("@tauri-apps/api/event");
       await listen("flush-history", async () => {
         await this.flushSavedHistory();
+        // A renewal has used up the saved refresh token: ending before the new one is saved would log you out.
+        await this.refreshing?.catch(() => undefined);
         await platform.finishExit();
       });
     } catch {
