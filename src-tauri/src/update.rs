@@ -296,11 +296,14 @@ fn shell_single_quote(text: &str) -> String {
 fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String> {
     // Checked before any file is written: a refused update leaves everything as it was.
     let zip_bytes = download_checked_zip(download_url)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default();
-    install_zip(current_exe, zip_bytes, &std::env::temp_dir().join(format!("zoochattr-update-{stamp}")))
+    install_zip(current_exe, zip_bytes, &staging_folder(std::process::id(), SystemTime::now()))
+}
+
+/// One folder per running copy. Two copies that update in the same second would empty each other's folder halfway, and
+/// one of them could end up with half an exe.
+fn staging_folder(process: u32, now: SystemTime) -> PathBuf {
+    let stamp = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+    std::env::temp_dir().join(format!("zoochattr-update-{process}-{stamp}"))
 }
 
 /// Unpacks the new exe in `staging`, a temp folder of its own, and starts the swap.
@@ -1144,6 +1147,12 @@ mod swap_tests {
         zip.start_file("ZooChattr-portable/ZooChattr.exe", zip::write::SimpleFileOptions::default()).unwrap();
         zip.write_all(exe).unwrap();
         zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn two_copies_that_update_at_the_same_moment_use_different_temp_folders() {
+        let now = SystemTime::now();
+        assert_ne!(staging_folder(4100, now), staging_folder(4104, now));
     }
 
     #[test]
