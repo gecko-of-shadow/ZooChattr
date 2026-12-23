@@ -1,0 +1,100 @@
+# Development journal
+
+What was done on ZooChattr, when, and why. Newest first. The [changelog](CHANGELOG.md) lists what changed for users in each version; this file keeps the reasons, the wrong turns and what is still open.
+
+Dates are commit dates. A GitHub release can carry the next day's date, because GitHub shows UTC. Add a new entry at the top when a piece of work is finished.
+
+## 2026-12-22: fresh review, 0.7.12 published, four long-run bugs fixed
+
+A full review of `main` found that the most serious bugs share one cause: the app was tested for minutes, but a tray app runs for days. The review reproduced its main findings by running the project's own code, on Linux rather than Windows.
+
+- **0.7.12 published.** The version had been merged on December 14, but nobody had pushed the tag, so users still got 0.7.11. A merged version is not a release until the tag is pushed.
+- **Four fixes merged for 0.7.13** ([#27](https://github.com/gecko-of-shadow/ZooChattr/pull/27), not released yet):
+  - Updating failed when the app sat in a folder with an accented letter, `&` or `^` in its path. The update script had the path written into it, and Windows reads such a script in an old character set. The script now holds no paths.
+  - The update check ran on the window's own thread with no time limit, so a silent server could freeze the window. It now runs beside the window and gives up after 20 seconds.
+  - Memory and saved chat logs grew until restart. The app now forgets lines that have left the list and trims the logs every 6 hours.
+  - A Twitch refresh token works only once, and the hourly login check could throw the new one away. The renewed login is now saved the moment Twitch issues it.
+- **Known limit:** the old version does the installing. Anyone in a folder with an accented letter, `&` or `^` has to download 0.7.13 by hand once.
+- **Not checked yet on Windows:** a real update from one release to the next, a login kept for weeks, and memory over a long run.
+
+## 2026-12-14: missed chat fills in without a token
+
+Chat said while the app was closed stayed missing. The release had the history server's address built in, but with no read token saved the app skipped the request and said nothing.
+
+- When the history server can't be asked, the app now uses the public recent-messages service (24 hours, up to 800 lines per channel). A history server of your own still comes first. There is a switch in Settings ([#25](https://github.com/gecko-of-shadow/ZooChattr/pull/25)).
+- 0.7.11 went out, and 0.7.12 was prepared ([#26](https://github.com/gecko-of-shadow/ZooChattr/pull/26)).
+- **Lesson:** a feature that skips its work should say so somewhere.
+
+## 2026-12-09: a softer look, and an outside audit
+
+- **Design.** The first passes on Settings, the chat view and the shared styles looked too much like the old version, so all three were redone more boldly ([#17](https://github.com/gecko-of-shadow/ZooChattr/pull/17), [#18](https://github.com/gecko-of-shadow/ZooChattr/pull/18), [#19](https://github.com/gecko-of-shadow/ZooChattr/pull/19)).
+- **Decision: no drawn shadows and no blur.** They cost graphics and processor time in an app that is always open. Depth comes from borders, tints and rounded corners.
+- **Audit.** An outside audit was checked claim by claim, and only the items that held up on `main` were fixed ([#24](https://github.com/gecko-of-shadow/ZooChattr/pull/24)). The connection now refuses a chat line that contains a line break, the privacy scan no longer fails a pull request for removing a private string, and the checks run the Rust tests on Windows and the logger tests.
+
+## 2026-12-08: text to speech, and two quick repairs
+
+- Text to speech with Google's Chirp 3 HD voices was ported from Curlytail, the Android sister app, and released as 0.7.8 ([#16](https://github.com/gecko-of-shadow/ZooChattr/pull/16)). The Google key stays in Windows Credential Manager and never reaches the web page.
+- Saving a key failed at once, because the new commands were missing from Tauri's permission lists. 0.7.9 fixed only the separate Settings window; 0.7.10 fixed the main window, the one people use ([#20](https://github.com/gecko-of-shadow/ZooChattr/pull/20), [#22](https://github.com/gecko-of-shadow/ZooChattr/pull/22)).
+- **Lesson:** unit tests and a browser mock can't see Tauri's permissions. A test now compares every command the app calls with the permission files. A new feature should still be tried once in the real app before tagging.
+
+## 2026-11-18: slow emote servers
+
+0.7.7 waits longer for a slow emote server, tries failed pictures and lists again, and makes room when the stored emote lists fill up.
+
+## 2026-11-15 and 16: the cut-off last line
+
+The newest chat line could be cut off at the bottom of a pane, after two earlier fixes for similar cases. The browser guesses the height of rows it hasn't drawn yet, and the guess was wrong for tall rows. 0.7.6 always lays out the newest 12 rows at their real height. The README and changelog were brought up to date the next day.
+
+## 2026-11-09: steadier tests
+
+0.7.5 has no new features. The mock Twitch server can pause its random chatter, which stopped the mention-sound test from failing at random. Unit tests run about twice as fast.
+
+## 2026-11-04 and 05: never lose the user's data
+
+A set of fixes with one theme, released as 0.7.4 ([#11](https://github.com/gecko-of-shadow/ZooChattr/pull/11), [#12](https://github.com/gecko-of-shadow/ZooChattr/pull/12)):
+
+- A settings file that can't be read is moved aside, not overwritten.
+- Restoring a backup no longer deletes saved chat.
+- An update keeps the old program until the new one has run for 30 seconds, and puts it back if the new one fails at once.
+- A message with an impossible time can't blank the window.
+- A spelling fix can change only the draft it was opened on.
+
+## 2026-10-28: one bar at the bottom
+
+- The top bar was removed. Each pane picks its own channel from a picker inside the pane ([#9](https://github.com/gecko-of-shadow/ZooChattr/pull/9)). This leaves more room for chat, and you change channels where you are looking. Released as 0.7.0, with small layout fixes in 0.7.1 and 0.7.2.
+- 0.7.3 made the picker open at once with 500 followed channels ([#10](https://github.com/gecko-of-shadow/ZooChattr/pull/10)).
+- Pull requests now get automatic frontend and privacy checks ([#6](https://github.com/gecko-of-shadow/ZooChattr/pull/6), [#8](https://github.com/gecko-of-shadow/ZooChattr/pull/8)).
+
+## 2026-10-26 and 27: the redesign (0.6.0)
+
+- 13 themes, a view switch for 1 to 9 chats, one shared message box, a new emote panel, and Settings inside the main window.
+- The updater installs only a release from this repository whose SHA-256 fingerprint matches.
+- Speed was measured with nine busy chats before and after the redesign.
+
+## 2026-10-21: a chat logger
+
+The app can't record chat while it is closed. A small recorder on Cloudflare's free plan (`logger/`) keeps chat for chosen channels, and the app fills the gap from it at startup. The Windows spell checker was also started here ([#5](https://github.com/gecko-of-shadow/ZooChattr/pull/5)); it is still open.
+
+## 2026-10-17: 0.5.0
+
+Offline spell check, a quick channel switcher (Ctrl+K), dragging panes to swap them, and up to nine chats. Publishing a version no longer deletes older GitHub releases, which it had done for a few days.
+
+## 2026-10-12 and 13: the 0.4 series
+
+Many small releases in two days: the updater, Start with Windows, about 48 hours of saved chat, a confirm step after switching channels, a mention sound, replies, and a lot of speed work. Saved chat is now added to the log every 30 seconds; before, a busy channel rewrote its whole log about every 2 seconds.
+
+## 2026-10-10 and 11: the start
+
+The project began as "ChatDeck" and was renamed ZooChattr within a day. The first version had the Twitch chat connection, emotes, a mock Twitch server and end-to-end tests. The grid, animal themes and close-to-tray followed in 0.2.0, and the emote picker and Tab completion in 0.3.0.
+
+## Still open
+
+As of 2026-12-22:
+
+- Release 0.7.13 with the four fixes above.
+- Mentions are not counted for chats on the grid while the window is hidden in the tray.
+- A "Not sent" error stays out of sight while you are scrolled up.
+- Chat missed during a short connection drop is not filled in.
+- Text to speech can still read a message a moderator has removed, and it has no spending limit.
+- Decide whether to finish the Windows spell checker ([#5](https://github.com/gecko-of-shadow/ZooChattr/pull/5)).
+- Decide whether to keep the separate chat logger, now that recent-messages covers the same 24 hours.
