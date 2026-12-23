@@ -77,6 +77,10 @@ const EMOTE_RELOAD_GAP_MS = 5 * 60_000;
 export const EMOTE_RETRY_GAP_MS = 2 * 60_000;
 const EMOTE_RETRY_MAX_GAP_MS = 30 * 60_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
+/** How soon a login that Twitch won't take, or that can't be renewed now, is tried again. */
+const LOGIN_RETRY_MS = 15_000;
+/** A login refused this soon after a renewal isn't renewed again: the next token would fare no better. */
+const RENEW_GAP_MS = 60_000;
 /** How often a busy channel appends the lines still only in memory. */
 export const HISTORY_FLUSH_MS = 30_000;
 /** How often lines older than 48 hours are dropped from the saved logs while the app stays open. */
@@ -165,6 +169,12 @@ class ChatController {
   private emoteRetries = new Map<string, { tries: number; at: number }>();
   private refreshing: Promise<Session | null> | null = null;
   private recoveringAuth = false;
+  private renewedAt = 0;
+  /** The token Twitch refused last. Reading goes on without a login until there's another token. */
+  private refusedToken: string | null = null;
+  /** The token the read connection logged in with. Null: it reads without a login. */
+  private readToken: string | null = null;
+  private loginRetry: ReturnType<typeof setTimeout> | null = null;
   private everConnected = false;
   private dropAnnounced = false;
   private booted = false;
@@ -202,8 +212,14 @@ class ChatController {
       url: config.ircUrl,
       name: "read",
       getCredentials: async () => {
+        this.readToken = null;
         const session = this.session ? await this.freshSession() : null;
-        return session ? { nick: session.login, pass: `oauth:${session.accessToken}` } : { nick: anonymousNick() };
+        // Chat can be read without a login, so one that Twitch won't take now must not get in the way.
+        if (!session || session.expiresAt <= Date.now() || session.accessToken === this.refusedToken) {
+          return { nick: anonymousNick() };
+        }
+        this.readToken = session.accessToken;
+        return { nick: session.login, pass: `oauth:${session.accessToken}` };
       },
       onMessage: (message) => this.onReadMessage(message),
       onStatus: (status, detail) => this.onReadStatus(status, detail),
@@ -495,7 +511,10 @@ class ChatController {
           if (!next) return null;
           const remembered = await this.persistSession(next);
           if (replaced()) return this.session;
+          this.renewedAt = Date.now();
           this.setSession(next, remembered);
+          // Badges and pictures were refused along with it: ask for them again.
+          if (this.refusedToken === accessToken) this.loadBadgesAndProfiles();
           return next;
         })
         .finally(() => {
@@ -519,33 +538,57 @@ class ChatController {
     }
   }
 
+  /**
+   * Twitch refused the login: renews it. While that's no help (the login service is down, or chat refuses a login that
+   * was only just renewed), reading goes on without it and the login is tried again every 15 seconds.
+   */
   private async recoverAuth(): Promise<void> {
     if (this.recoveringAuth) return;
     if (!this.session) {
-      setTimeout(() => this.read.restart("Retrying anonymously"), 5_000);
+      this.retryLogin("Retrying anonymously", 5_000);
       return;
     }
+    const { accessToken } = this.session;
+    this.refusedToken = accessToken;
     this.recoveringAuth = true;
     try {
-      let next: Session | null | undefined;
-      try {
-        next = await this.refreshOnce();
-      } catch {
-        next = undefined;
-      }
+      // The distance either way, so a clock that was set back can't hold off renewals.
+      const justRenewed = Math.abs(Date.now() - this.renewedAt) < RENEW_GAP_MS;
+      const next = justRenewed ? undefined : await this.refreshOnce().catch(() => undefined);
       if (next) {
-        this.read.restart("Logged back in");
-        this.write?.restart("Logged back in");
+        this.cancelLoginRetry();
+        this.reconnect("Logged back in");
       } else if (next === null) {
         await this.logout("Twitch rejected your saved login, so ZooChattr switched to anonymous reading. Log in again to chat.");
       } else {
-        setTimeout(() => {
-          this.read.restart("Retrying login");
-          this.write?.restart("Retrying login");
-        }, 15_000);
+        // Only a read connection that tried this token. One that Twitch refuses without a login waits for the timer.
+        if (this.readToken === accessToken && this.read.status !== "connected") {
+          this.read.restart("Reading without your login for now");
+        }
+        this.retryLogin("Retrying login", LOGIN_RETRY_MS);
       }
     } finally {
       this.recoveringAuth = false;
+    }
+  }
+
+  /** One timer for all refusals together, or every one of them would start tries of its own. */
+  private retryLogin(reason: string, ms: number): void {
+    this.loginRetry ??= setTimeout(() => {
+      this.loginRetry = null;
+      this.reconnect(reason);
+    }, ms);
+  }
+
+  private cancelLoginRetry(): void {
+    if (this.loginRetry) clearTimeout(this.loginRetry);
+    this.loginRetry = null;
+  }
+
+  /** Connects what isn't connected. What works stays: a connection outlives its token, and dropping it loses lines. */
+  private reconnect(reason: string): void {
+    for (const connection of [this.read, this.write]) {
+      if (connection && connection.status !== "connected") connection.restart(reason);
     }
   }
 
@@ -573,13 +616,10 @@ class ChatController {
     const remembered = await this.persistSession(session);
     if (this.session?.accessToken !== session.accessToken) return;
     this.setSession(this.session, remembered);
+    this.cancelLoginRetry();
     this.read.restart("Logging in");
     this.startWrite();
-    void this.loadGlobalBadges();
-    void this.loadProfiles(get().settings.channels);
-    for (const channel of Object.values(get().channels)) {
-      if (channel.roomId) void this.loadChannelBadges(channel.login, channel.roomId);
-    }
+    this.loadBadgesAndProfiles();
     this.armFollows();
     toast.success(`Logged in as ${session.login}`, { description: "Your messages go out as you now." });
   }
@@ -598,6 +638,7 @@ class ChatController {
     }
     if (!session) return;
     this.setSession(null);
+    this.cancelLoginRetry();
     this.armFollows();
     this.stopWrite();
     for (const pending of this.pendingSends) clearTimeout(pending.timer);
@@ -1948,6 +1989,15 @@ class ChatController {
   badgeImage(channel: string, badge: Badge): BadgeImage | undefined {
     const key = `${badge.setId}/${badge.version}`;
     return this.channelBadges.get(channel)?.get(key) ?? this.globalBadges.get(key) ?? publicBadge(badge.setId);
+  }
+
+  /** What Twitch only gives out with a login. */
+  private loadBadgesAndProfiles(): void {
+    void this.loadGlobalBadges();
+    void this.loadProfiles(get().settings.channels);
+    for (const channel of Object.values(get().channels)) {
+      if (channel.roomId) void this.loadChannelBadges(channel.login, channel.roomId);
+    }
   }
 
   private async loadGlobalBadges(): Promise<void> {

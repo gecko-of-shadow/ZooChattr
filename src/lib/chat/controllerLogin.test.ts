@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat } from "@/lib/chat/controller";
+import { config } from "@/lib/config";
 import * as platform from "@/lib/platform";
 import type { Session } from "@/lib/twitch/auth";
 import { useChat } from "@/store/chat";
@@ -13,7 +14,7 @@ interface Internals {
   session: Session | null;
   refreshing: Promise<Session | null> | null;
   recoveringAuth: boolean;
-  read: { restart: (reason: string) => void; stop: () => void };
+  read: { restart: (reason: string) => void; stop: () => void; part: (channel: string) => void; joinHistory: number[] };
   startWrite: () => void;
   armFollows: () => void;
   flush: () => void;
@@ -21,8 +22,23 @@ interface Internals {
   validateHourly: () => Promise<void>;
   onHelixPollUnauthorized: () => Promise<void>;
   pollAuthRetryAt: number;
+  renewedAt: number;
+  refusedToken: string | null;
 }
 const internal = chat as unknown as Internals;
+
+/** All tests use the same controller, so each begins with what the app begins with. */
+function forgetLogin(): void {
+  Object.assign(internal, {
+    booted: false,
+    session: null,
+    refreshing: null,
+    recoveringAuth: false,
+    pollAuthRetryAt: 0,
+    renewedAt: 0,
+    refusedToken: null,
+  } satisfies Partial<Internals>);
+}
 
 /**
  * Twitch's login service as it treats an app without a secret: an access token lasts 4 hours, and each refresh
@@ -84,9 +100,19 @@ class FakeTwitch {
     if (input.endsWith("/oauth2/token")) {
       this.refreshes++;
       const token = (init.body as URLSearchParams).get("refresh_token") ?? "";
-      const pair = this.refresh.delete(token) ? this.issue() : null;
+      const down = this.down(token);
+      const pair = !down && this.refresh.delete(token) ? this.issue() : null;
       await new Promise((resolve) => setTimeout(resolve, this.refreshMs));
+      if (down) return answer(503, { message: "service unavailable" });
       return pair ? answer(200, pair) : answer(400, { status: 400, message: "Invalid refresh token" });
+    }
+    if (input.startsWith(config.helixBase)) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (!this.takes((init.headers as Record<string, string>).Authorization.replace("Bearer ", ""))) {
+        return answer(401, { message: "Invalid OAuth token" });
+      }
+      const names = new URL(input).pathname.endsWith("/users") ? new URL(input).searchParams.getAll("login") : [];
+      return answer(200, { data: names.map((login) => ({ id: "1", login, display_name: login, profile_image_url: `${login}.png` })) });
     }
     return answer(200, { data: [] });
   };
@@ -99,7 +125,10 @@ class FakeChat {
   /** Every login tried, with its token (null: anonymous). */
   readonly logins: { at: number; token: string | null }[] = [];
   readonly sockets = new Set<FakeSocket>();
-  private lines = 0;
+  /** A fault at Twitch: it refuses good logins too, or even reading without one. */
+  refusing: "nobody" | "logins" | "everyone" = "nobody";
+  /** Shared by all tests: Twitch never uses an id twice, and the app drops a line it has seen. */
+  private static lines = 0;
 
   constructor(private readonly twitch: FakeTwitch) {}
 
@@ -108,7 +137,8 @@ class FakeChat {
     if (command === "PASS") from.token = target.startsWith("oauth:") ? target.slice(6) : null;
     if (command === "NICK") {
       this.logins.push({ at: Date.now(), token: from.token });
-      const taken = from.token === null || this.twitch.takes(from.token);
+      const good = from.token === null || (this.refusing !== "logins" && this.twitch.takes(from.token));
+      const taken = good && this.refusing !== "everyone";
       from.say(taken ? ":tmi.twitch.tv 001 you :Welcome, GLHF!" : ":tmi.twitch.tv NOTICE * :Login authentication failed");
     }
     if (command === "JOIN") {
@@ -124,7 +154,7 @@ class FakeChat {
 
   /** Somebody's line, for every connection in the channel but the one it came from. */
   say(login: string, text: string, from?: FakeSocket): void {
-    const line = `@id=line-${++this.lines} :${login}!${login}@${login}.tmi.twitch.tv PRIVMSG #${CHANNEL} :${text}`;
+    const line = `@id=line-${++FakeChat.lines} :${login}!${login}@${login}.tmi.twitch.tv PRIVMSG #${CHANNEL} :${text}`;
     for (const socket of this.sockets) if (socket !== from && socket.channels.has(`#${CHANNEL}`)) socket.say(line);
   }
 }
@@ -158,6 +188,12 @@ class FakeSocket {
   close(): void {
     this.readyState = 3;
     this.server.sockets.delete(this);
+  }
+
+  /** The connection breaks. */
+  drop(): void {
+    this.close();
+    this.onclose?.({ code: 1006 });
   }
 
   private later(run: () => void): void {
@@ -198,15 +234,12 @@ describe("staying logged in", () => {
     vi.spyOn(internal.read, "restart").mockImplementation(() => undefined);
     vi.spyOn(internal, "startWrite").mockImplementation(() => undefined);
     vi.spyOn(internal, "armFollows").mockImplementation(() => undefined);
-    internal.refreshing = null;
-    internal.recoveringAuth = false;
-    internal.pollAuthRetryAt = 0;
+    forgetLogin();
     useChat.setState({ settings: { ...DEFAULT_SETTINGS, channels: [] }, channels: {} });
   });
 
   afterEach(() => {
-    internal.session = null;
-    internal.refreshing = null;
+    forgetLogin();
     useChat.setState({ auth: { status: "anonymous" } });
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -368,6 +401,18 @@ describe("starting with a saved login", () => {
 
   const shown = (text: string) => useChat.getState().channels[CHANNEL].messages.filter((m) => m.text === text);
 
+  /** A line of chat every second. Returns how many of them the app showed. */
+  async function chatFor(seconds: number): Promise<number> {
+    let count = 0;
+    for (let i = 0; i < seconds; i++) {
+      const text = `said at ${Date.now()}`;
+      server.say("ada", text);
+      await vi.advanceTimersByTimeAsync(1_000);
+      count += shown(text).length;
+    }
+    return count;
+  }
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal("window", { addEventListener: () => undefined });
@@ -392,16 +437,17 @@ describe("starting with a saved login", () => {
     vi.spyOn(platform, "clearSession").mockImplementation(async () => {
       stored = null;
     });
-    internal.booted = false;
+    forgetLogin();
   });
 
   afterEach(async () => {
     // Stops everything this test started. The other tests use the same controller.
     await chat.logout();
     internal.read.stop();
+    for (const channel of Object.keys(useChat.getState().channels)) internal.read.part(channel);
+    internal.read.joinHistory = [];
     internal.flush();
-    internal.refreshing = null;
-    internal.booted = false;
+    forgetLogin();
     useChat.setState({ auth: { status: "anonymous" }, settings: DEFAULT_SETTINGS, channels: {}, ready: false });
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -426,5 +472,136 @@ describe("starting with a saved login", () => {
     expect(internal.session).toMatchObject({ accessToken: "access-2", login: "me" });
     expect(stored?.refreshToken).toBe("refresh-2");
     expect(chat.send(CHANNEL, "hello")).toEqual({ ok: true });
+  });
+
+  it("shows chat while Twitch's login service is down, and logs in once when it's back", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = () => true;
+    const seen = new Set<string>();
+    const stop = useChat.subscribe(({ read }) => seen.add(read.status));
+    await startApp(saved);
+    expect(await chatFor(59 * 60)).toBe(59 * 60);
+    twitch.refreshes = 0;
+    server.logins.length = 0;
+    expect(await chatFor(60)).toBe(60);
+    expect(twitch.refreshes).toBeLessThanOrEqual(10);
+    expect(server.logins.length).toBeLessThanOrEqual(5);
+    // The banner says "Twitch rejected the login" for auth_failed, and chat never stopped.
+    stop();
+    expect([...seen]).not.toContain("auth_failed");
+    expect([...seen]).not.toContain("reconnecting");
+    expect(stored).toEqual(saved);
+
+    twitch.down = () => false;
+    server.logins.length = 0;
+    expect(await chatFor(20)).toBe(20);
+    expect(server.logins).toEqual([expect.objectContaining({ token: "access-2" })]);
+    expect(chat.send(CHANNEL, "back")).toEqual({ ok: true });
+    expect(twitch.canRenew(stored)).toBe(true);
+  });
+
+  it("reconnects chat only once when the login service takes seconds to fail", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = () => true;
+    twitch.refreshMs = 3_000;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await chatFor(30)).toBe(30);
+    expect(server.logins.filter((login) => login.token === null)).toHaveLength(1);
+  });
+
+  it("tries again once, however many requests Twitch refused meanwhile", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = () => true;
+    await startApp(saved);
+    // Each new channel asks for a picture and badges.
+    for (let i = 0; i < 10; i++) {
+      chat.addChannel(`channel_${i}`);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    server.logins.length = 0;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(server.logins.length).toBeLessThanOrEqual(2);
+  });
+
+  it("goes on reading at once when a login is refused before its time and can't be renewed", async () => {
+    await startApp(twitch.login());
+    twitch.down = () => true;
+    server.refusing = "logins";
+    for (const socket of [...server.sockets]) socket.drop();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await chatFor(30)).toBe(30);
+  });
+
+  it("loads the pictures and badges that Twitch refused during the outage", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = () => true;
+    await startApp(saved);
+    expect(useChat.getState().channels[CHANNEL].avatarUrl).toBeUndefined();
+    const badges = useChat.getState().badgeVersion;
+    twitch.down = () => false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(useChat.getState().channels[CHANNEL].avatarUrl).toBe(`${CHANNEL}.png`);
+    // The global ones and the channel's own.
+    expect(useChat.getState().badgeVersion).toBe(badges + 2);
+  });
+
+  it("keeps a connection that still works when the login can't be renewed", async () => {
+    await startApp(twitch.login());
+    twitch.down = () => true;
+    await vi.advanceTimersByTimeAsync(TOKEN_LIFE);
+    // Adding a channel asks Twitch for its picture, which is refused by now.
+    chat.addChannel("another");
+    expect(await chatFor(60)).toBe(60);
+    expect(chat.send(CHANNEL, "still here")).toEqual({ ok: true });
+    expect(server.logins).toHaveLength(2);
+  });
+
+  it("waits between tries when Twitch chat refuses a login that was just renewed", async () => {
+    server.refusing = "logins";
+    await startApp(twitch.login());
+    expect(await chatFor(58)).toBe(58);
+    expect(twitch.refreshes).toBe(1);
+    expect(server.logins.length).toBeLessThanOrEqual(10);
+    // A longer fault costs one renewal a minute, not one per refusal.
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(twitch.refreshes).toBeLessThanOrEqual(10);
+    expect(server.logins.length).toBeLessThanOrEqual(70);
+
+    server.refusing = "nobody";
+    expect(await chatFor(20)).toBe(20);
+    expect(chat.send(CHANNEL, "back")).toEqual({ ok: true });
+    expect(twitch.canRenew(stored)).toBe(true);
+  });
+
+  it("waits between tries when Twitch chat refuses even reading without a login", async () => {
+    server.refusing = "everyone";
+    await startApp(twitch.login());
+    await vi.advanceTimersByTimeAsync(58_000);
+    expect(twitch.refreshes).toBe(1);
+    expect(server.logins.length).toBeLessThanOrEqual(15);
+    server.refusing = "nobody";
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(await chatFor(10)).toBe(10);
+    expect(chat.send(CHANNEL, "back")).toEqual({ ok: true });
+  });
+
+  it.each([
+    ["logging out", () => chat.logout(), 1],
+    ["logging in again", () => chat.completeLogin(twitch.login()), 2],
+  ])("%s during an outage ends the retries", async (_, act, logins) => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.down = () => true;
+    await startApp(saved);
+    server.logins.length = 0;
+    void act();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await chatFor(60)).toBe(60);
+    expect(server.logins).toHaveLength(logins);
   });
 });
