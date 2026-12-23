@@ -77,6 +77,8 @@ const EMOTE_RELOAD_GAP_MS = 5 * 60_000;
 export const EMOTE_RETRY_GAP_MS = 2 * 60_000;
 const EMOTE_RETRY_MAX_GAP_MS = 30 * 60_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
+/** How long showing chat waits for a login that's being checked or renewed. A check itself gives up after 10 s. */
+const LOGIN_WAIT_MS = 8_000;
 /** How soon a login that Twitch won't take, or that can't be renewed now, is tried again. */
 const LOGIN_RETRY_MS = 15_000;
 /** A login refused this soon after a renewal isn't renewed again: the next token would fare no better. */
@@ -169,6 +171,8 @@ class ChatController {
   private emoteRetries = new Map<string, { tries: number; at: number }>();
   private refreshing: Promise<Session | null> | null = null;
   private recoveringAuth = false;
+  /** Twitch took too long over the login: until it answers, nothing that shows chat waits for it. */
+  private loginSlow = false;
   private renewedAt = 0;
   /** The token Twitch refused last. Reading goes on without a login until there's another token. */
   private refusedToken: string | null = null;
@@ -213,7 +217,7 @@ class ChatController {
       name: "read",
       getCredentials: async () => {
         this.readToken = null;
-        const session = this.session ? await this.freshSession() : null;
+        const session = this.session ? await this.loginInTime(this.freshSession()) : null;
         // Chat can be read without a login, so one that Twitch won't take now must not get in the way.
         if (!session || session.expiresAt <= Date.now() || session.accessToken === this.refusedToken) {
           return { nick: anonymousNick() };
@@ -271,7 +275,7 @@ class ChatController {
       return null;
     });
     if (stored) {
-      const session = await this.revalidate(stored);
+      const session = await this.loginInTime(this.revalidate(stored));
       if (session) this.setSession(session, true);
       else {
         this.setSession(null);
@@ -417,13 +421,13 @@ class ChatController {
       if (this.session) await this.logout("Logged out from Settings.");
       return;
     }
-    if (!this.session || this.session.accessToken !== stored.accessToken) {
-      const session = await this.revalidate(stored);
-      if (session) {
-        this.setSession(session, true);
-        this.startWrite();
-        this.armFollows();
-      }
+    // A login in use that differs is the newer one: renewed or just logged in, but not saved.
+    if (this.session) return;
+    const session = await this.revalidate(stored);
+    this.setSession(session, true);
+    if (session) {
+      this.startWrite();
+      this.armFollows();
     }
   }
 
@@ -475,23 +479,42 @@ class ChatController {
     }
   }
 
-  /** Validates a stored session; refreshes it if Twitch says it expired. Keeps it when offline. */
-  private async revalidate(session: Session): Promise<Session | null> {
+  /** Takes a stored login into use and checks it; renews it if Twitch says it expired. Keeps it when offline. */
+  private async revalidate(stored: Session): Promise<Session | null> {
+    // In use from the start, so its renewal is the one everybody waits for, and a late answer is still saved and used.
+    this.session = stored;
     try {
-      const info = await validateToken(session.accessToken);
-      if (info) return withAnswer(session, info);
-      const refreshed = await refreshSession(session);
-      if (refreshed) {
-        await this.persistSession(refreshed);
+      const info = await validateToken(stored.accessToken);
+      if (this.session?.accessToken !== stored.accessToken) return this.session;
+      if (info) {
+        this.setSession(withAnswer(stored, info));
+      } else if (await this.refreshOnce()) {
         // Saved first, then asked: the account may have been renamed since, and the renewal doesn't say so.
-        const now = await validateToken(refreshed.accessToken).catch(() => null);
-        return now ? withAnswer(refreshed, now) : refreshed;
+        await this.validateHourly();
+      } else {
+        await platform.clearSession().catch(() => undefined);
+        return null;
       }
-      await platform.clearSession().catch(() => undefined);
-      return null;
     } catch {
-      return session;
+      // Offline, or the login service is down.
     }
+    return this.session;
+  }
+
+  /**
+   * The login once `work` is done with it, or as it is after 8 seconds: chat can be read without one, so showing chat
+   * doesn't wait longer. The work itself goes on, and a late answer is still saved and used.
+   */
+  private async loginInTime(work: Promise<Session | null>): Promise<Session | null> {
+    if (this.loginSlow) return this.session;
+    const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), LOGIN_WAIT_MS));
+    const session = await Promise.race([work, late]);
+    if (session !== "late") return session;
+    this.loginSlow = true;
+    void work.finally(() => {
+      this.loginSlow = false;
+    });
+    return this.session;
   }
 
   /**
@@ -551,6 +574,13 @@ class ChatController {
     const { accessToken } = this.session;
     this.refusedToken = accessToken;
     this.recoveringAuth = true;
+    // Only a read connection that tried this token. One that Twitch refuses without a login waits for the timer.
+    const readWithout = () => {
+      if (this.readToken === accessToken && this.read.status !== "connected") {
+        this.read.restart("Reading without your login for now");
+      }
+    };
+    const slow = setTimeout(readWithout, this.loginSlow ? 0 : LOGIN_WAIT_MS);
     try {
       // The distance either way, so a clock that was set back can't hold off renewals.
       const justRenewed = Math.abs(Date.now() - this.renewedAt) < RENEW_GAP_MS;
@@ -561,13 +591,11 @@ class ChatController {
       } else if (next === null) {
         await this.logout("Twitch rejected your saved login, so ZooChattr switched to anonymous reading. Log in again to chat.");
       } else {
-        // Only a read connection that tried this token. One that Twitch refuses without a login waits for the timer.
-        if (this.readToken === accessToken && this.read.status !== "connected") {
-          this.read.restart("Reading without your login for now");
-        }
+        readWithout();
         this.retryLogin("Retrying login", LOGIN_RETRY_MS);
       }
     } finally {
+      clearTimeout(slow);
       this.recoveringAuth = false;
     }
   }

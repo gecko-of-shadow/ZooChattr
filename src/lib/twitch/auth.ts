@@ -49,6 +49,8 @@ function form(data: Record<string, string>): URLSearchParams {
 
 /** Twitch's auth endpoints occasionally hang; never let a login check stall startup. */
 const timeout = () => AbortSignal.timeout(10_000);
+/** Giving up on a renewal can cost the login: Twitch may have used up the refresh token already. */
+const RENEWAL_TIMEOUT_MS = 45_000;
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -140,7 +142,7 @@ export async function refreshSession(session: Session): Promise<Session | null> 
   if (!session.refreshToken) return null;
   const res = await fetch(`${config.authBase}/oauth2/token`, {
     method: "POST",
-    signal: timeout(),
+    signal: AbortSignal.timeout(RENEWAL_TIMEOUT_MS),
     body: form({
       client_id: session.clientId,
       grant_type: "refresh_token",

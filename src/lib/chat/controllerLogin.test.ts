@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat } from "@/lib/chat/controller";
 import { config } from "@/lib/config";
@@ -22,6 +23,7 @@ interface Internals {
   validateHourly: () => Promise<void>;
   onHelixPollUnauthorized: () => Promise<void>;
   pollAuthRetryAt: number;
+  loginSlow: boolean;
   renewedAt: number;
   refusedToken: string | null;
 }
@@ -35,6 +37,7 @@ function forgetLogin(): void {
     refreshing: null,
     recoveringAuth: false,
     pollAuthRetryAt: 0,
+    loginSlow: false,
     renewedAt: 0,
     refusedToken: null,
   } satisfies Partial<Internals>);
@@ -81,12 +84,24 @@ class FakeTwitch {
     return (this.access.get(token) ?? 0) > Date.now();
   }
 
+  /** Every access token stops working. */
+  expire(): void {
+    this.access.clear();
+  }
+
   /** Still good for another renewal. */
   canRenew(session: Session | null): boolean {
     return !!session?.refreshToken && this.refresh.has(session.refreshToken);
   }
 
-  readonly fetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+  /** A request the app gives up on still counts here: that's how a refresh token gets lost. */
+  readonly fetch = (input: string, init: RequestInit = {}): Promise<Response> =>
+    new Promise((resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      this.serve(input, init).then(resolve, reject);
+    });
+
+  private async serve(input: string, init: RequestInit): Promise<Response> {
     const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
     if (input.endsWith("/oauth2/validate")) {
       const token = (init.headers as Record<string, string>).Authorization.replace("OAuth ", "");
@@ -115,7 +130,7 @@ class FakeTwitch {
       return answer(200, { data: names.map((login) => ({ id: "1", login, display_name: login, profile_image_url: `${login}.png` })) });
     }
     return answer(200, { data: [] });
-  };
+  }
 }
 
 const CHANNEL = "geckotown";
@@ -384,7 +399,7 @@ describe("staying logged in", () => {
       if (!internal.session || !twitch.canRenew(internal.session)) loggedOut.push(start);
     }
     expect(loggedOut).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("starting with a saved login", () => {
@@ -400,6 +415,12 @@ describe("starting with a saved login", () => {
   }
 
   const shown = (text: string) => useChat.getState().channels[CHANNEL].messages.filter((m) => m.text === text);
+
+  /** Both connections break, and reading is the first to try again (the delay is random otherwise). */
+  function breakConnections(): void {
+    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.9);
+    for (const socket of [...server.sockets]) socket.drop();
+  }
 
   /** A line of chat every second. Returns how many of them the app showed. */
   async function chatFor(seconds: number): Promise<number> {
@@ -422,6 +443,12 @@ describe("starting with a saved login", () => {
     vi.stubGlobal("fetch", vi.fn(twitch.fetch));
     vi.stubGlobal("WebSocket", function connect() {
       return new FakeSocket(server);
+    });
+    // The app's own time limits, on the fake clock.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const limit = new AbortController();
+      setTimeout(() => limit.abort(new DOMException("The operation timed out.", "TimeoutError")), ms);
+      return limit.signal;
     });
     vi.spyOn(platform, "loadSettings").mockResolvedValue({
       ...DEFAULT_SETTINGS,
@@ -499,7 +526,7 @@ describe("starting with a saved login", () => {
     expect(server.logins).toEqual([expect.objectContaining({ token: "access-2" })]);
     expect(chat.send(CHANNEL, "back")).toEqual({ ok: true });
     expect(twitch.canRenew(stored)).toBe(true);
-  });
+  }, 30_000);
 
   it("reconnects chat only once when the login service takes seconds to fail", async () => {
     const saved = twitch.login();
@@ -531,7 +558,7 @@ describe("starting with a saved login", () => {
     await startApp(twitch.login());
     twitch.down = () => true;
     server.refusing = "logins";
-    for (const socket of [...server.sockets]) socket.drop();
+    breakConnections();
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await chatFor(30)).toBe(30);
   });
@@ -603,5 +630,124 @@ describe("starting with a saved login", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await chatFor(60)).toBe(60);
     expect(server.logins).toHaveLength(logins);
+  });
+
+  it.each([11_000, 25_000, 44_000])("keeps a login whose renewal takes %i ms", async (ms) => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.refreshMs = ms;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(internal.session).toMatchObject({ accessToken: "access-2", refreshToken: "refresh-2" });
+    expect(stored?.refreshToken).toBe("refresh-2");
+    expect(twitch.refreshes).toBe(1);
+    expect(chat.send(CHANNEL, "hello")).toEqual({ ok: true });
+  });
+
+  it("shows chat within ten seconds of the start while the renewal takes longer", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.refreshMs = 25_000;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await chatFor(50)).toBe(50);
+  });
+
+  it("takes a new name from a check that answers long after the start", async () => {
+    const saved = { ...twitch.login(), login: "old_name" };
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.refreshMs = 20_000;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(useChat.getState().auth).toMatchObject({ status: "logged_in", login: "me", remembered: true });
+  });
+
+  it("shows chat within ten seconds when Twitch's login service doesn't answer at all", async () => {
+    const saved = twitch.login();
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.validateMs = twitch.refreshMs = HOUR;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await chatFor(10 * 60)).toBe(10 * 60);
+    expect(internal.session).toEqual(saved);
+    expect(stored).toEqual(saved);
+  });
+
+  it.each([
+    ["Twitch refuses the token before its time", 0, true],
+    ["the token is about to run out", TOKEN_LIFE - 3 * 60_000, false],
+    ["the token is about to run out and Twitch refuses it already", TOKEN_LIFE - 3 * 60_000, true],
+  ])("is back within ten seconds after a break with a slow renewal: %s", async (_, after, refused) => {
+    // In the tray, where the live check doesn't renew the login ahead of time.
+    vi.stubGlobal("document", { hasFocus: () => false, addEventListener: () => undefined, hidden: true });
+    await startApp(twitch.login());
+    await vi.advanceTimersByTimeAsync(after);
+    twitch.refreshMs = 40_000;
+    if (refused) twitch.expire();
+    breakConnections();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await chatFor(40)).toBe(40);
+    expect(twitch.refreshes).toBe(1);
+    expect(chat.send(CHANNEL, "hello")).toEqual({ ok: true });
+  });
+
+  it.each([
+    ["expired", 10 * HOUR, "Your Twitch login expired"],
+    ["was revoked before its time", 0, "Twitch rejected your saved login"],
+  ])("logs out when a login that %s is refused after a slow renewal", async (_, after, title) => {
+    const saved = { ...twitch.login(), refreshToken: "revoked" };
+    await vi.advanceTimersByTimeAsync(after);
+    twitch.expire();
+    twitch.refreshMs = 20_000;
+    const warning = vi.spyOn(toast, "warning");
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await chatFor(8)).toBe(8);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(internal.session).toBeNull();
+    expect(stored).toBeNull();
+    expect(useChat.getState()).toMatchObject({ auth: { status: "anonymous" }, write: null });
+    expect(warning.mock.calls.map(([text]) => text)).toEqual([
+      `${title}, so ZooChattr switched to anonymous reading. Log in again to chat.`,
+    ]);
+    expect(await chatFor(20)).toBe(20);
+  });
+
+  it.each([
+    ["answered", "refresh-1"],
+    ["refused", "revoked"],
+  ])("a new login stays when the slow renewal of the old one is %s", async (_, refreshToken) => {
+    const saved = { ...twitch.login(), refreshToken };
+    await vi.advanceTimersByTimeAsync(10 * HOUR);
+    twitch.refreshMs = 30_000;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const next = twitch.login();
+    await chat.completeLogin(next);
+    expect(await chatFor(30)).toBeGreaterThan(28);
+    expect(internal.session?.accessToken).toBe(next.accessToken);
+    expect(stored).toEqual(next);
+    expect(chat.send(CHANNEL, "hello")).toEqual({ ok: true });
+  });
+
+  it("a new login stays when the check of the old one answers after it", async () => {
+    const saved = twitch.login();
+    twitch.validateMs = 9_500;
+    await startApp(saved);
+    await vi.advanceTimersByTimeAsync(7_000);
+    const next = twitch.login();
+    await chat.completeLogin(next);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(internal.session).toEqual(next);
+    expect(stored).toEqual(next);
+  });
+
+  it("keeps the login in use when an older one is still stored", async () => {
+    const old = twitch.login();
+    await startApp(twitch.login());
+    stored = old;
+    void chat.pullSessionFromDisk();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(internal.session?.accessToken).toBe("access-2");
   });
 });
