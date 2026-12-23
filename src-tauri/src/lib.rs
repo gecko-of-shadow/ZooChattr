@@ -435,19 +435,19 @@ async fn open_settings_window_cmd(app: AppHandle) -> Result<(), String> {
 }
 
 fn apply_saved_geom(window: &WebviewWindow, geom: &storage::WindowGeom) {
+    // The place first: on a monitor with other scaling the window changes its size when it arrives there.
+    let _ = window.set_position(Position::Physical(tauri::PhysicalPosition { x: geom.x, y: geom.y }));
+    // The saved size includes the frame, but set_size leaves it out: the window grew by the frame at every start.
+    let (frame_width, frame_height) = match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) => (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height)),
+        _ => (0, 0),
+    };
+    let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
+        width: geom.width.saturating_sub(frame_width).max(360),
+        height: geom.height.saturating_sub(frame_height).max(420),
+    }));
     if geom.maximized {
-        let _ = window.set_position(Position::Physical(tauri::PhysicalPosition { x: geom.x, y: geom.y }));
-        let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
-            width: geom.width.max(360),
-            height: geom.height.max(420),
-        }));
         let _ = window.maximize();
-    } else {
-        let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
-            width: geom.width.max(360),
-            height: geom.height.max(420),
-        }));
-        let _ = window.set_position(Position::Physical(tauri::PhysicalPosition { x: geom.x, y: geom.y }));
     }
 }
 
