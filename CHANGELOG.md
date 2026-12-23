@@ -2,7 +2,7 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
-## [Unreleased]
+## [0.7.14] - 2026-12-23
 
 ### Added
 
@@ -190,7 +190,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - The unused `next-themes` dependency.
 - `export` on helpers that were only used in their own file (spell ranking data, grid-slot sanitizers, color hashing, history boundary prefix, fuzzy score and similar).
 
-[Unreleased]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.13...HEAD
+[0.7.14]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.13...v0.7.14
 [0.7.13]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.12...v0.7.13
 [0.7.12]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.11...v0.7.12
 [0.7.11]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.10...v0.7.11
