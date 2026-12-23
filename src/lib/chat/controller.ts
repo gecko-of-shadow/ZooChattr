@@ -4,6 +4,7 @@ import { rememberUsers, type ActiveUser } from "@/lib/chat/activeUsers";
 import { historyBoundary, isHistoryBoundary, sanitizeHistory, trimLiveBuffer } from "@/lib/chat/history";
 import { isUsableTime } from "@/lib/chat/messageTime";
 import {
+  GAP_OVERLAP_MS,
   HistoryServerError,
   OVERLAP_MS,
   activeHistoryServer,
@@ -90,6 +91,12 @@ export const HISTORY_FLUSH_MS = 30_000;
 export const HISTORY_TRIM_MS = 6 * 60 * 60_000;
 /** A PC clock further than this past Twitch's newest line may be wrong, so nothing is dropped by it. */
 const TRIM_CLOCK_MARGIN_MS = 24 * 60 * 60_000;
+/** How long after the rejoin chat missed during a drop is asked for. The history service has the last lines by then. */
+const GAP_FILL_DELAY_MS = 5_000;
+/** A connection that keeps dropping doesn't ask more often than this. */
+const GAP_FILL_EVERY_MS = 60_000;
+/** A line said just now can be in the answer before it arrives here. Given this long, it isn't taken for missed. */
+const GAP_SETTLE_MS = 1_000;
 const UPDATE_CHECK_GAP_MS = 6 * 60 * 60_000;
 /** Twitch message ids remembered per channel to drop a live line that already came in. */
 const SEEN_IDS_PER_CHANNEL = 2000;
@@ -190,6 +197,12 @@ class ChatController {
   private loginRetry: ReturnType<typeof setTimeout> | null = null;
   private everConnected = false;
   private dropAnnounced = false;
+  /** Channels that missed chat while the connection was down: the time of the newest line from before that. */
+  private gaps = new Map<string, number>();
+  private gapTimer: ReturnType<typeof setTimeout> | null = null;
+  private gapsAskedAt = 0;
+  /** Whether there was a read token for your history server when it was last needed. */
+  private hasHistoryToken = false;
   private booted = false;
   /** Settings popout window: preferences UI only — no IRC / chat joins. */
   private settingsUiOnly = false;
@@ -760,6 +773,7 @@ class ChatController {
   private onReadStatus(status: ConnectionStatus, detail: ConnectionDetail): void {
     set({ read: { status, detail, since: Date.now() } });
     if (status === "connected") {
+      if (this.everConnected) this.noteGaps();
       const now = Date.now();
       set((s) => ({
         channels: Object.fromEntries(
@@ -767,7 +781,11 @@ class ChatController {
         ),
       }));
       if (this.dropAnnounced) {
-        this.enqueue(systemMessage(ALL_CHANNELS, "Reconnected. Anything said while ZooChattr was offline was missed.", "success"));
+        // What was said meanwhile comes in a few seconds when there is a service to ask.
+        const { settings } = get();
+        const hasService = settings.publicRecentMessages || (this.hasHistoryToken && !!activeHistoryServer(settings));
+        const missed = settings.rememberChatHistory && hasService ? "" : " Anything said while ZooChattr was offline was missed.";
+        this.enqueue(systemMessage(ALL_CHANNELS, `Reconnected.${missed}`, "success"));
         this.dropAnnounced = false;
       }
       this.everConnected = true;
@@ -853,6 +871,7 @@ class ChatController {
       status: state.roomId ? "joined" : c.status,
       error: state.roomId ? undefined : c.error,
     }));
+    if (nowJoined && this.gaps.has(channel)) this.armGapFill();
     if (state.roomId && (nowJoined || roomChanged)) {
       const lastLoad = this.emoteLoadedAt.get(channel) ?? 0;
       // Retry right away when a previous download failed (don't remember a blip as "no emotes").
@@ -1297,6 +1316,7 @@ class ChatController {
     this.dropHistoryChannel(name);
     this.chatterLists.delete(name);
     this.seenIds.delete(name);
+    this.gaps.delete(name);
     clearReplyTarget(name);
     set((s) => {
       const channels = { ...s.channels };
@@ -1818,11 +1838,52 @@ class ChatController {
   }
 
   /**
+   * The connection is back. Nothing has come in since the drop, so each channel's newest line is the last from before
+   * it. A gap that isn't filled in yet keeps its earlier start.
+   */
+  private noteGaps(): void {
+    this.flush();
+    for (const { login, messages } of Object.values(get().channels)) {
+      if (!this.gaps.has(login)) this.gaps.set(login, newestTwitchTime(messages) ?? this.twitchTime);
+    }
+  }
+
+  private armGapFill(): void {
+    if (this.gapTimer) clearTimeout(this.gapTimer);
+    // Either way round: a clock that was put back leaves the last time in the future.
+    const sinceLast = Math.abs(Date.now() - this.gapsAskedAt);
+    this.gapTimer = setTimeout(() => void this.fillGaps(), Math.max(GAP_FILL_DELAY_MS, GAP_FILL_EVERY_MS - sinceLast));
+  }
+
+  /** Fills in what each channel missed while the connection was down. */
+  private async fillGaps(): Promise<void> {
+    this.gapTimer = null;
+    // Down again, or not joined yet: the next rejoin comes back here.
+    if (this.read.status !== "connected") return;
+    const gaps = new Map([...this.gaps].filter(([channel]) => get().channels[channel]?.status === "joined"));
+    if (!gaps.size) return;
+    // Before asking: a drop from now on is a new gap.
+    for (const channel of gaps.keys()) this.gaps.delete(channel);
+    this.gapsAskedAt = Date.now();
+    const fills = await this.fetchServerHistory([...gaps.keys()], gaps);
+    for (const { channel, result } of fills) {
+      // No answer: this part is asked for again after the next drop.
+      if (!result && get().channels[channel]) this.gaps.set(channel, gaps.get(channel) ?? 0);
+    }
+    await new Promise((resolve) => setTimeout(resolve, GAP_SETTLE_MS));
+    // One channel at a time: after a long gap nine busy ones together would hold up the window for over a second.
+    for (const fill of fills) {
+      this.applyServerHistory([fill], gaps);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  /**
    * Asks for each channel's lines since the newest saved one (or since you cleared the chat): your own history server
    * (Settings → History server) when it has a read token and records the channel, else the public recent-messages
-   * service when allowed.
+   * service when allowed. `gaps`: where to start instead, for chat missed in this session.
    */
-  private async fetchServerHistory(channels: string[]): Promise<ServerFill[]> {
+  private async fetchServerHistory(channels: string[], gaps?: ReadonlyMap<string, number>): Promise<ServerFill[]> {
     const settings = get().settings;
     if (!settings.rememberChatHistory || !channels.length) return [];
     const server = activeHistoryServer(settings);
@@ -1837,11 +1898,14 @@ class ChatController {
     // don't ask it and don't warn at every start (not even when the credential store can't be read).
     const ownProblem = token instanceof Error && settings.historyServer ? token : undefined;
     const askOwn = !!server && typeof token === "string";
+    this.hasHistoryToken = askOwn;
     if (!askOwn && !usePublic) return ownProblem ? channels.map((channel) => ({ channel, result: null, source: "own", error: ownProblem })) : [];
     return Promise.all(
       channels.map(async (channel): Promise<ServerFill> => {
+        const gap = gaps?.get(channel);
         const newest = newestTwitchTime(get().channels[channel]?.messages ?? []);
-        const after = Math.max(newest === undefined ? 0 : newest - OVERLAP_MS, settings.historyClearedAt) || undefined;
+        const start = gap !== undefined ? gap - GAP_OVERLAP_MS : newest === undefined ? 0 : newest - OVERLAP_MS;
+        const after = Math.max(start, settings.historyClearedAt) || undefined;
         let error: unknown = ownProblem;
         if (askOwn) {
           try {
@@ -1867,32 +1931,34 @@ class ChatController {
   }
 
   /** One toast when your own history server couldn't fill in a channel. */
-  private applyServerHistory(fills: ServerFill[]): void {
+  private applyServerHistory(fills: ServerFill[], gaps?: ReadonlyMap<string, number>): void {
     let problem: unknown;
     for (const fill of fills) {
       if (fill.error !== undefined) problem ??= fill.error;
-      if (fill.result) this.mergeServerLines(fill.channel, fill.result, fill.source);
+      if (fill.result) this.mergeServerLines(fill.channel, fill.result, fill.source, gaps?.get(fill.channel));
     }
     if (problem === undefined) return;
     const tokenProblem = problem instanceof HistoryServerError && problem.problem === "unauthorized";
     toast.warning("Couldn't fill in missed chat", {
+      id: "history-problem",
       description: tokenProblem ? `${errorText(problem)} Check it in Settings → Account & history → History server.` : errorText(problem),
     });
   }
 
-  private mergeServerLines(channel: string, result: FillResult, source: FillSource): void {
+  private mergeServerLines(channel: string, result: FillResult, source: FillSource, gap?: number): void {
     // Checked again here: you can clear the chat while a fill is on its way.
     const { historyClearedAt } = get().settings;
     const lines = serverMessages(result.lines, this.session?.login);
     const incoming = lines.filter((message) => message.ts > historyClearedAt).map((message) => this.withHighlight(message));
     if (!incoming.length) return;
-    // What is missing further back was cleared too, if some of these were.
-    const truncated = result.truncated && incoming.length === lines.length;
+    // What is missing further back was cleared too, if some of these were. And nothing is missing once they reach the drop.
+    const truncated = result.truncated && incoming.length === lines.length && (gap === undefined || incoming[0].ts > gap);
     // A line still in the 80ms paint queue counts as already here.
     this.flush();
     let changed = false;
     this.patchChannel(channel, (view) => {
-      const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, truncated, source));
+      const note = (fresh: readonly ChatMessage[]) => fillNote(channel, fresh, truncated, source);
+      const merged = mergeServerMessages(view.messages, incoming, channel, note, gap !== undefined);
       changed = merged.messages !== view.messages;
       for (const message of [...merged.echoed, ...merged.added]) this.rememberId(channel, message);
       return changed ? { ...view, messages: this.capMessages(merged.messages) } : view;

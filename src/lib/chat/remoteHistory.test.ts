@@ -301,6 +301,19 @@ describe("mergeServerMessages", () => {
     expect(result.added.map((message) => message.id)).toEqual(["t3"]);
   });
 
+  it("puts lines missed in the middle of a session between those from before and after, with no divider", () => {
+    // Notices have this PC's time. Here its clock was an hour ahead, then an hour behind.
+    const notice = (id: string, ts: number) => row(id, ts, { kind: "system" });
+    const before = [row("saved", T0), historyBoundary("geckotown"), row("before", T0 + 10_000)];
+    const messages = [...before, notice("lost", T0 + 3_600_000), notice("back", T0 - 3_600_000), row("live", T0 + 60_000)];
+    const missed = [row("x", T0 + 20_000), row("y", T0 + 30_000)];
+    const note = (added: readonly ChatMessage[]) => notice("note", added[0].ts);
+    const result = mergeServerMessages(messages, [row("before", T0 + 10_000), ...missed], "geckotown", note, true);
+    expect(ids(result.messages)).toEqual(["saved", "|", "before", "lost", "back", "note", "x", "y", "live"]);
+    const first = mergeServerMessages([row("before", T0)], missed, "geckotown", undefined, true);
+    expect(ids(first.messages)).toEqual(["before", "x", "y"]);
+  });
+
   it("says when the oldest part of a long gap is still missing", () => {
     expect(fillNote("geckotown", [row("a", T0), row("b", T0 + 1)], true).text).toBe(
       "Filled in the newest 2 messages from your history server. Older ones from that gap are still missing.",

@@ -14,6 +14,8 @@ import type { ChatMessage } from "@/lib/twitch/types";
 export const PAGE_LIMIT = 800;
 /** Ask from this long before the newest saved line: covers lines a crash never wrote, and clock drift. */
 export const OVERLAP_MS = 2 * 60_000;
+/** The same for chat missed in a running session. All that arrived is here then, but lines don't arrive strictly by time. */
+export const GAP_OVERLAP_MS = 10_000;
 /** Up to 8,000 lines per channel per fill. A longer gap keeps its oldest part missing. */
 export const MAX_PAGES = 10;
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -215,13 +217,17 @@ export function serverMessages(lines: readonly string[], selfLogin?: string): Ch
   return out.sort((a, b) => a.ts - b.ts);
 }
 
+/** Whether a line has Twitch's time. Notices, dividers and unconfirmed sends have this PC's, and its clock can be wrong. */
+function hasTwitchTime(message: ChatMessage): boolean {
+  if (message.kind !== "chat" && message.kind !== "action" && message.kind !== "event") return false;
+  return !message.pending && !isLocalSend(message);
+}
+
 /** Time of the newest line that came from Twitch (not notices, dividers or unconfirmed sends). */
 export function newestTwitchTime(messages: readonly ChatMessage[]): number | undefined {
   let newest: number | undefined;
   for (const message of messages) {
-    if (message.kind !== "chat" && message.kind !== "action" && message.kind !== "event") continue;
-    if (message.pending || message.id.startsWith("send-")) continue;
-    if (newest === undefined || message.ts > newest) newest = message.ts;
+    if (hasTwitchTime(message) && (newest === undefined || message.ts > newest)) newest = message.ts;
   }
   return newest;
 }
@@ -239,12 +245,12 @@ export function fillNote(channel: string, added: readonly ChatMessage[], truncat
   return { ...systemMessage(channel, text), ts: added[0]?.ts ?? Date.now() };
 }
 
-/** Two newest-last lists as one. On equal times the first list's row stays first. */
+/** Two newest-last lists as one, by the times Twitch gave. On equal times the first list's row stays first. */
 function mergeByTime(a: readonly ChatMessage[], b: readonly ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = [];
   let i = 0;
   let j = 0;
-  while (i < a.length && j < b.length) out.push(b[j].ts < a[i].ts ? b[j++] : a[i++]);
+  while (i < a.length && j < b.length) out.push(hasTwitchTime(a[i]) && b[j].ts < a[i].ts ? b[j++] : a[i++]);
   while (i < a.length) out.push(a[i++]);
   while (j < b.length) out.push(b[j++]);
   return out;
@@ -254,13 +260,15 @@ function mergeByTime(a: readonly ChatMessage[], b: readonly ChatMessage[]): Chat
  * Puts the server's lines into a channel's list without doubles. A line already there (saved or live) wins,
  * so a delete ZooChattr saw is kept. Only a message you sent that Twitch never sent back gives its place to the
  * server's copy (`echoed`: you saw it, so it isn't counted as missed). New lines go above the "Earlier session"
- * divider in time order, after the optional note. Returns the same array when nothing is new.
+ * divider in time order, after the optional note. With `midSession` they were missed while ZooChattr was running: they
+ * go between the lines from before and after, and no divider is added. Returns the same array when nothing is new.
  */
 export function mergeServerMessages(
   messages: ChatMessage[],
   incoming: readonly ChatMessage[],
   channel: string,
   note?: (added: readonly ChatMessage[]) => ChatMessage,
+  midSession = false,
 ): { messages: ChatMessage[]; added: ChatMessage[]; echoed: ChatMessage[] } {
   const known = new Set<string>();
   for (const message of messages) known.add(message.id);
@@ -279,6 +287,7 @@ export function mergeServerMessages(
   if (!added.length) return { messages: here, added, echoed };
   added.sort((a, b) => a.ts - b.ts);
   const block = note ? [note(added), ...added] : added;
+  if (midSession) return { messages: mergeByTime(here, block), added, echoed };
   const divider = here.findIndex(isHistoryBoundary);
   if (divider < 0) return { messages: [...block, historyBoundary(channel), ...here], added, echoed };
   return { messages: [...mergeByTime(here.slice(0, divider), block), ...here.slice(divider)], added, echoed };
