@@ -4,6 +4,18 @@ What was done on ZooChattr, when, and why. Newest first. The [changelog](CHANGEL
 
 Dates are commit dates. A GitHub release can carry the next day's date, because GitHub shows UTC. Add a new entry at the top when a piece of work is finished.
 
+## 2026-12-22: the ranked bug list, released as 0.7.14
+
+Everything the review had left on its list, and the faults found while checking 0.7.13, went out together ([#30](https://github.com/gecko-of-shadow/ZooChattr/pull/30), [#31](https://github.com/gecko-of-shadow/ZooChattr/pull/31)). Each group was fixed in its own copy, each fix with a test that failed first where a test was possible, and reviewed by someone who hadn't written it.
+
+- **Mentions in the tray** are counted because the Rust side now tells the page when its window is out of sight.
+- **Dropouts.** Chat missed while the connection was down is filled in after the reconnect. With real busy chat and the connection cut on purpose, 0.7.13 missed 163 of 422 lines. The fixed version missed none in three runs and one in a fourth, for a reason not found.
+- **Decision: a monthly limit for text to speech,** 1,000,000 characters unless changed, which is Google's free amount. At the limit it turns itself off.
+- **Checks.** The mock run in a real browser is now part of every pull request, and a release runs the Rust tests before it publishes.
+- **Two update trials failed before the release.** They ran side by side and shared one temp folder, which the updater names after the second. One copy ended up with half an exe. Alone, both passed. One PC normally runs one copy, so the release went out, and the fix is in [#32](https://github.com/gecko-of-shadow/ZooChattr/pull/32).
+- **Lesson:** several findings only appeared once the separate fixes were put together. Review the combination too, not only the parts.
+- **Still open:** real Google speech and its bill, real Twitch moderation, a real outage of Twitch's login, and a monitor that is really unplugged.
+
 ## 2026-12-22: 0.7.13 published
 
 The four long-run fixes are out ([#29](https://github.com/gecko-of-shadow/ZooChattr/pull/29)). The app that GitHub built was tried on a Windows 11 PC before and after the release, in copies kept apart from the installed one.
