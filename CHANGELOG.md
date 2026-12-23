@@ -4,6 +4,15 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Fixes for the misspelled word you just typed appear above the message box, up to three. Click one or press Alt+1, Alt+2 or Alt+3. Nothing changes until you pick, and Backspace right after a pick puts your word back.
+
+### Changed
+
+- Spell check uses Windows' own spell checker, offline. ZooChattr only asks it to check and suggest: it never adds words to the Windows dictionary and never corrects anything by itself.
+- Spell check leaves more chat words alone: words that three or more chatters used in the last 48 hours, emotes and chatters of all your channels, channel names, stretched words (noooo) and names in lowercase (chinese). "dont" is still underlined, with "don't" first.
+
 ### Fixed
 
 - Two copies of ZooChattr on one PC that install an update in the same second no longer get in each other's way. One of them could end up with a damaged exe.

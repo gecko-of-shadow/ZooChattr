@@ -233,7 +233,7 @@ function SpellCheckRows() {
       <ToggleRow
         id="pref-spell"
         label="Spell check"
-        hint="Wavy underlines in the message box. Emotes, names, commands and links are left alone. Edge's checker stays off. When on: language and your dictionary."
+        hint="Wavy underlines in the message box. Uses Windows' own spell checker and offers fixes above the box (click, or Alt+1 to Alt+3). Emotes, names, commands, links and words your chats use a lot are left alone. When on: language and your dictionary."
         setting="spellCheck"
       />
       {enabled ? (

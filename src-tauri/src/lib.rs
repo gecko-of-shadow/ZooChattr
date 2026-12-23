@@ -5,6 +5,8 @@ mod update;
 mod tts;
 mod verify;
 #[cfg(windows)]
+mod spell;
+#[cfg(windows)]
 mod webview_menu;
 
 use std::sync::{
@@ -323,6 +325,45 @@ async fn apply_update(app: AppHandle, download_url: String) -> Result<(), String
     Ok(())
 }
 
+/// Which of `words` Windows' own spell checker spells that way (Check only; see spell.rs).
+#[cfg(windows)]
+#[tauri::command]
+async fn spell_check(
+    spell: State<'_, spell::WindowsSpell>,
+    language: String,
+    words: Vec<String>,
+) -> Result<Vec<bool>, String> {
+    let spell = spell.inner().clone();
+    off_thread(move || spell.check(&language, words)).await?
+}
+
+/// Windows' suggestions for one misspelled word, best first (Suggest only; see spell.rs).
+#[cfg(windows)]
+#[tauri::command]
+async fn spell_suggest(
+    spell: State<'_, spell::WindowsSpell>,
+    language: String,
+    word: String,
+) -> Result<Vec<String>, String> {
+    let spell = spell.inner().clone();
+    off_thread(move || spell.suggest(&language, word)).await?
+}
+
+/// Other systems have no Windows spell checker; the page falls back to its own dictionary.
+#[cfg(not(windows))]
+#[tauri::command]
+fn spell_check(language: String, words: Vec<String>) -> Result<Vec<bool>, String> {
+    let _ = (language, words);
+    Err("Windows spell checking is only on Windows".into())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+fn spell_suggest(language: String, word: String) -> Result<Vec<String>, String> {
+    let _ = (language, word);
+    Err("Windows spell checking is only on Windows".into())
+}
+
 fn request_quit_confirm(app: &AppHandle) {
     // Settings disables main; a dead white Settings webview would swallow Quit forever.
     force_close_settings(app);
@@ -602,6 +643,8 @@ pub fn run() {
                 allow_exit: AtomicBool::new(false),
                 exit_flush_started: AtomicBool::new(false),
             });
+            #[cfg(windows)]
+            app.manage(spell::WindowsSpell::start());
 
             let window_config = app
                 .config()
@@ -723,6 +766,8 @@ pub fn run() {
             check_for_update,
             apply_update,
             open_settings_window_cmd,
+            spell_check,
+            spell_suggest,
             tts::tts_key_saved,
             tts::tts_key_check,
             tts::tts_key_clear,

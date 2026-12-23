@@ -31,6 +31,8 @@
     "allow-check-for-update",
     "allow-apply-update",
     "allow-open-settings-window-cmd",
+    "allow-spell-check",
+    "allow-spell-suggest",
     "allow-tts-key-saved",
     "allow-tts-key-check",
     "allow-tts-key-clear",
