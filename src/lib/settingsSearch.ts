@@ -210,7 +210,7 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
   },
   {
     title: "Text to speech",
-    count: 5,
+    count: 6,
     rows: [
       {
         id: "tts-key",
@@ -221,6 +221,11 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
         id: "tts-on",
         label: "Read chat aloud",
         hint: "TTS. Then click the speaker on a chat's header to read that chat. Only new messages are read.",
+      },
+      {
+        id: "tts-limit",
+        label: "Monthly limit",
+        hint: "TTS cost: characters used this month, Google's price and free amount, billing. Text to speech turns itself off at the limit.",
       },
       {
         id: "tts-voices",

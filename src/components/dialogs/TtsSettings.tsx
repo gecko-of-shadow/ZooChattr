@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { chat } from "@/lib/chat/controller";
-import { isTauri, ttsKeyCheck, ttsKeyClear, ttsKeySaved, ttsSpeak, type TtsOutcome } from "@/lib/platform";
+import { isTauri, ttsKeyClear, ttsKeySaved, type TtsOutcome } from "@/lib/platform";
 import { AudioElementPlayer } from "@/lib/tts/audio";
 import {
   BAD_CHARACTER_MESSAGE,
@@ -26,6 +26,7 @@ import {
   type PastePreview,
 } from "@/lib/tts/chatterVoices";
 import { TTS_MAX_CHARS_MAX, TTS_MAX_CHARS_MIN, TTS_RATE_MAX, TTS_RATE_MIN, type TtsSettings } from "@/lib/tts/settings";
+import { formatCharacters, parseMonthlyLimit, usageMonth } from "@/lib/tts/usage";
 import { CHIRP_VOICES, DEFAULT_VOICE, VoicePool } from "@/lib/tts/voices";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
@@ -85,6 +86,10 @@ export function describeTtsFailure(outcome: Exclude<TtsOutcome, { kind: "ok" }>,
       if (advice) return advice;
       return outcome.status ? `${failed} (HTTP ${outcome.status}): ${outcome.detail}` : "Could not reach Google Cloud Text-to-Speech.";
     }
+    case "limitReached": {
+      const next = action === "check" ? "The key isn’t saved. Raise the monthly limit, then paste it again." : "Raise the monthly limit to go on.";
+      return `This month’s limit of ${formatCharacters(outcome.limit)} characters is reached, so nothing was sent to Google. ${next}`;
+    }
   }
 }
 
@@ -93,7 +98,8 @@ type Status = { error: boolean; text: string } | null;
 /** Plays `text` in `voice` with the saved key. */
 async function playSample(text: string, voice: string, setStatus: (status: Status) => void): Promise<void> {
   const { rate, volume } = useChat.getState().settings.tts;
-  const outcome = await ttsSpeak(text, voice, rate);
+  if (volume === 0) return setStatus({ error: true, text: "The volume is at 0%, so nothing was sent to Google. Turn it up to hear the voice." });
+  const outcome = await chat.speak(text, voice, rate);
   if (outcome.kind === "ok") {
     setStatus(null);
     await samplePlayer.play(outcome.audio, volume);
@@ -119,13 +125,14 @@ function KeyRow({ hasKey, setHasKey }: { hasKey: boolean; setHasKey: (value: boo
     setBusy(true);
     setStatus({ error: false, text: `Checking the key (${shape})…` });
     try {
-      const outcome = await ttsKeyCheck(key);
+      const outcome = await chat.checkTtsKey(key);
       if (outcome.kind === "ok") {
         setHasKey(true);
         setStatus({ error: false, text: "Key saved. You should hear “ZooChattr voice ready”." });
         await samplePlayer.play(outcome.audio, useChat.getState().settings.tts.volume);
       } else {
-        setStatus({ error: true, text: `${describeTtsFailure(outcome, "check")} (Key sent: ${shape}.)` });
+        const keySent = outcome.kind === "limitReached" ? "" : ` (Key sent: ${shape}.)`;
+        setStatus({ error: true, text: `${describeTtsFailure(outcome, "check")}${keySent}` });
       }
     } catch (err) {
       setStatus({ error: true, text: `Couldn't save the key: ${err instanceof Error ? err.message : String(err)}` });
@@ -620,6 +627,56 @@ export function TtsEnableRow({ hasKey }: { hasKey: boolean }) {
         disabled={!hasKey && !enabled}
         onCheckedChange={(checked) => updateTts({ enabled: checked })}
       />
+    </div>
+  );
+}
+
+/** The month's limit, and how much of it is used. */
+export function TtsLimitRow() {
+  const limit = useChat((s) => s.settings.tts.monthlyLimit);
+  const used = useChat((s) => s.settings.ttsUsage[usageMonth()] ?? 0);
+  const [draft, setDraft] = useState(formatCharacters(limit));
+  useEffect(() => setDraft(formatCharacters(limit)), [limit]);
+  const commit = () => {
+    // An emptied box or a slip goes back to the saved limit: it must never turn into "no limit".
+    const next = parseMonthlyLimit(draft) ?? limit;
+    setDraft(formatCharacters(next));
+    if (next !== limit) updateTts({ monthlyLimit: next });
+  };
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-4">
+        <Label htmlFor="pref-tts-limit" className="flex flex-col items-start gap-0.5">
+          <span className="text-sm">Monthly limit</span>
+          <span className="text-xs font-normal text-muted-foreground">Text to speech turns itself off when it’s reached. 0 means no limit.</span>
+        </Label>
+        <div className="flex items-center gap-1.5">
+          <Input
+            id="pref-tts-limit"
+            inputMode="numeric"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commit();
+              }
+            }}
+            aria-describedby="pref-tts-used"
+            className="h-7 w-24 text-right text-xs tabular-nums"
+            autoComplete="off"
+          />
+          <span className="text-xs text-muted-foreground">characters</span>
+        </div>
+      </div>
+      <p id="pref-tts-used" className="text-xs text-muted-foreground">
+        <span className="tabular-nums text-foreground" data-testid="tts-used">
+          Used this month on this PC: {formatCharacters(used)}
+          {limit > 0 ? ` of ${formatCharacters(limit)}` : ""}.
+        </span>{" "}
+        Google’s first 1 million characters a month are free, then it charges US$30 per million (December 2026 price; spaces count).
+      </p>
     </div>
   );
 }

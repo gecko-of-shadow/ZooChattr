@@ -2,6 +2,7 @@ import { normalizeChannelName } from "@/lib/twitch/messages";
 import { cleanChatterVoices, type ChatterVoice } from "./chatterVoices";
 import { DEFAULT_IGNORED_USERS, DEFAULT_MAX_CHARS } from "./cleaner";
 import type { TtsQueueMode } from "./queue";
+import { cleanMonthlyLimit, DEFAULT_MONTHLY_LIMIT } from "./usage";
 import { DEFAULT_VOICE, validVoice } from "./voices";
 
 /** Text to speech preferences. The Google key is in the credential store, never here. */
@@ -26,6 +27,8 @@ export interface TtsSettings {
   queueMode: TtsQueueMode;
   ignoredUsers: string[];
   chatterVoices: ChatterVoice[];
+  /** Most characters sent to Google in a calendar month. 0: no limit. */
+  monthlyLimit: number;
 }
 
 export const TTS_RATE_MIN = 0.5;
@@ -49,6 +52,7 @@ export const DEFAULT_TTS_SETTINGS: TtsSettings = {
   queueMode: "queue",
   ignoredUsers: DEFAULT_IGNORED_USERS,
   chatterVoices: [],
+  monthlyLimit: DEFAULT_MONTHLY_LIMIT,
 };
 
 const bool = (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback);
@@ -97,5 +101,6 @@ export function sanitizeTtsSettings(raw: unknown): TtsSettings {
     queueMode: input.queueMode === "latest" ? "latest" : "queue",
     ignoredUsers: cleanLogins(input.ignoredUsers, d.ignoredUsers),
     chatterVoices: cleanChatterVoices(input.chatterVoices),
+    monthlyLimit: cleanMonthlyLimit(input.monthlyLimit),
   };
 }

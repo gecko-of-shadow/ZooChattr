@@ -7,6 +7,7 @@ import { resolveChatterVoice, type ChatterVoice } from "./chatterVoices";
 import { formatForTts, SAME_SPEAKER_WINDOW_MS, speakerKey, type PreviousSpeaker } from "./cleaner";
 import { TtsQueue, type TtsUtterance } from "./queue";
 import type { TtsSettings } from "./settings";
+import { formatCharacters } from "./usage";
 import { VoicePool } from "./voices";
 
 export interface TtsEngineDeps {
@@ -17,7 +18,7 @@ export interface TtsEngineDeps {
   player: TtsPlayer;
   /** Stores a changed chatter voice list (a learned user id, or a rename). */
   saveChatterVoices(list: ChatterVoice[]): void;
-  /** Turns TTS off after a key problem. */
+  /** Turns TTS off after a key problem, or at the month's limit. */
   pause(): void;
   notify(text: string, kind: "error" | "warning"): void;
   now?(): number;
@@ -61,7 +62,8 @@ export class TtsEngine {
   /** New live lines from IRC. */
   onLive(batch: readonly ChatMessage[]): void {
     const settings = this.deps.settings();
-    if (!settings.enabled || settings.channels.length === 0) return;
+    // Google bills a line that is played at volume 0 like any other, so nothing is sent then, nor kept for later.
+    if (!settings.enabled || settings.volume === 0 || settings.channels.length === 0) return;
     this.syncReserved(settings.chatterVoices);
     const channels = new Set(settings.channels);
     let chosen = settings.chatterVoices;
@@ -99,7 +101,7 @@ export class TtsEngine {
   /** Settings changed: stop what is no longer wanted. */
   onSettings(settings: TtsSettings): void {
     this.syncReserved(settings.chatterVoices);
-    if (!settings.enabled) {
+    if (!settings.enabled || settings.volume === 0) {
       this.stop();
       return;
     }
@@ -209,6 +211,12 @@ export class TtsEngine {
       case "rateLimited":
         this.toastThrottled("Google is rate limiting text to speech. Waiting a moment.");
         return true;
+      case "limitReached":
+        this.pauseWith(
+          `This month's limit of ${formatCharacters(outcome.limit)} characters is reached, so nothing more is sent to Google or billed. ` +
+            "You can change the limit in Settings → Text to speech. TTS paused.",
+        );
+        return false;
     }
   }
 

@@ -43,6 +43,7 @@ import {
   TtsEnableRow,
   TtsFilterRows,
   TtsKeyRow,
+  TtsLimitRow,
   TtsVoiceRows,
   useTtsKeySaved,
 } from "./TtsSettings";
@@ -1595,12 +1596,15 @@ function TtsSection() {
     <Section icon={Volume2} title={S}>
       <Columns>
         <div className="space-y-8">
-          <Group section={S} ids={["tts-key", "tts-on"]} title="Setup">
+          <Group section={S} ids={["tts-key", "tts-on", "tts-limit"]} title="Setup">
             <Searchable section={S} id="tts-key">
               <TtsKeyRow hasKey={hasKey} setHasKey={setHasKey} />
             </Searchable>
             <Searchable section={S} id="tts-on">
               <TtsEnableRow hasKey={hasKey} />
+            </Searchable>
+            <Searchable section={S} id="tts-limit">
+              <TtsLimitRow />
             </Searchable>
           </Group>
           <Group section={S} ids={["tts-voices"]} title="Voices">

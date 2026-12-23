@@ -26,6 +26,7 @@ import { IrcConnection, type ConnectionDetail, type ConnectionStatus } from "@/l
 import { channelFromParam, type IrcMessage } from "@/lib/irc/parser";
 import * as platform from "@/lib/platform";
 import { startTts, ttsEngine } from "@/lib/tts/live";
+import { addUsage, KEY_CHECK_TEXT, sentCharacters, usageMonth } from "@/lib/tts/usage";
 import { fetchLatestRelease, inVerifyMode, installUpdate, isNewerVersion, setVerifyMode } from "@/lib/updates";
 import { refreshSession, revokeToken, validateToken, withAnswer, type Session } from "@/lib/twitch/auth";
 import {
@@ -98,6 +99,8 @@ const GAP_FILL_DELAY_MS = 5_000;
 const GAP_FILL_EVERY_MS = 60_000;
 /** A line said just now can be in the answer before it arrives here. Given this long, it isn't taken for missed. */
 const GAP_SETTLE_MS = 1_000;
+/** How long the month's count of spoken characters may wait for its save. It changes with every line read. */
+export const TTS_USAGE_SAVE_MS = 60_000;
 const UPDATE_CHECK_GAP_MS = 6 * 60 * 60_000;
 /** Twitch message ids remembered per channel to drop a live line that already came in. */
 const SEEN_IDS_PER_CHANNEL = 2000;
@@ -174,9 +177,12 @@ class ChatController {
   private queue: ChatMessage[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private saving = false;
+  /** Settles when the running save, and whatever it still has to write, is done. */
+  private savingDone: Promise<void> = Promise.resolve();
   private saveDirty = false;
   private savesBlocked = false;
   private saveErrorShown = false;
+  private ttsUsageTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSends: PendingSend[] = [];
   private sentLog: number[] = [];
   /** Recent chatters per channel, newest first. Not in the store, so a new line does not redraw the message box. */
@@ -283,6 +289,7 @@ class ChatController {
     if (!inVerifyMode() && !this.savesBlocked) void platform.setLaunchAtLogin(settings.startOnLogin).catch(() => undefined);
     emoteRegistry.setPrefs(emotePrefsFrom(settings));
     startTts({
+      speak: (text, voice, rate) => this.speak(text, voice, rate),
       saveChatterVoices: (chatterVoices) => this.updateSettings((s) => ({ tts: { ...s.tts, chatterVoices } })),
       pause: () => this.updateSettings((s) => ({ tts: { ...s.tts, enabled: false } })),
     });
@@ -336,10 +343,10 @@ class ChatController {
       this.write?.retryNow();
     });
     window.addEventListener("beforeunload", () => {
-      void this.flushSavedHistory();
+      void this.saveBeforeExit();
     });
     window.addEventListener("pagehide", () => {
-      void this.flushSavedHistory();
+      void this.saveBeforeExit();
     });
     void this.listenForExitFlush();
     setInterval(() => this.tick(), 5_000);
@@ -1647,6 +1654,49 @@ class ChatController {
     });
   }
 
+  /** Has Google speak `text` with the saved key: chat lines, and the samples in Settings. */
+  async speak(text: string, voice: string, rate: number): Promise<platform.TtsOutcome> {
+    const refused = this.spendSpeech(text);
+    if (refused) return refused;
+    let sent = false;
+    try {
+      const outcome = await platform.ttsSpeak(text, voice, rate);
+      sent = outcome.kind !== "noKey";
+      return outcome;
+    } finally {
+      // Without a key, or when the credential store fails, nothing left this PC.
+      if (!sent) this.countSpeech(-sentCharacters(text));
+    }
+  }
+
+  /** Checks a Google key, which speaks a few words, and saves it when Google accepts it. */
+  async checkTtsKey(key: string): Promise<platform.TtsOutcome> {
+    return this.spendSpeech(KEY_CHECK_TEXT) ?? platform.ttsKeyCheck(key);
+  }
+
+  /**
+   * Everything that goes to Google passes here first: held back when it would go over the month's limit, else counted.
+   * Counted before it is sent, so that neither a quit nor a lost answer can hide it.
+   */
+  private spendSpeech(text: string): platform.TtsOutcome | null {
+    const { tts, ttsUsage } = get().settings;
+    const characters = sentCharacters(text);
+    const used = ttsUsage[usageMonth()] ?? 0;
+    if (tts.monthlyLimit > 0 && used + characters > tts.monthlyLimit) return { kind: "limitReached", limit: tts.monthlyLimit };
+    this.countSpeech(characters);
+    return null;
+  }
+
+  /** The count changes with every line read, so its save waits a while. Any other save, and quitting, takes it along. */
+  private countSpeech(characters: number): void {
+    set((s) => ({ settings: { ...s.settings, ttsUsage: addUsage(s.settings.ttsUsage, usageMonth(), characters) } }));
+    this.saveDirty = true;
+    this.ttsUsageTimer ??= setTimeout(() => {
+      this.ttsUsageTimer = null;
+      void this.persistSettings();
+    }, TTS_USAGE_SAVE_MS);
+  }
+
   /** Wipe every saved chat log (Settings → Storage). */
   async clearSavedHistory(): Promise<void> {
     // Before the wipe, so a save that starts meanwhile can't write these lines again. And after it, because a log that
@@ -1686,6 +1736,7 @@ class ChatController {
         delete next.version;
         // A backup from before you cleared the chat doesn't bring it back.
         next.historyClearedAt = Math.max(current.historyClearedAt, source.historyClearedAt);
+        delete next.ttsUsage;
         // Keep the view pointing at a channel we actually have, and the pins within the (possibly new) view size.
         // Same view size: a pane emptied on purpose stays empty.
         const slots = next.gridSlots ?? current.gridSlots;
@@ -1725,8 +1776,12 @@ class ChatController {
   }
 
   /** Saves right away (so closing the window can't lose a change), one write at a time, latest state wins. */
-  private async persistSettings(): Promise<void> {
-    if (this.saving || this.savesBlocked) return;
+  private persistSettings(): Promise<void> {
+    if (!this.saving && !this.savesBlocked) this.savingDone = this.writeSettings();
+    return this.savingDone;
+  }
+
+  private async writeSettings(): Promise<void> {
     this.saving = true;
     try {
       while (this.saveDirty) {
@@ -2109,7 +2164,7 @@ class ChatController {
     try {
       const { listen } = await import("@tauri-apps/api/event");
       await listen("flush-history", async () => {
-        await this.flushSavedHistory();
+        await this.saveBeforeExit();
         // A renewal has used up the saved refresh token: ending before the new one is saved would log you out.
         await this.refreshing?.catch(() => undefined);
         await platform.finishExit();
@@ -2117,6 +2172,11 @@ class ChatController {
     } catch {
       this.exitFlushListening = false;
     }
+  }
+
+  /** What is still only in memory: chat lines, and a count of spoken characters that waits for its save. */
+  private async saveBeforeExit(): Promise<void> {
+    await Promise.all([this.flushSavedHistory(), this.persistSettings()]);
   }
 
   private async forgetAllHistory(): Promise<void> {

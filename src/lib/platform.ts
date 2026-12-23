@@ -268,7 +268,9 @@ export type TtsOutcome =
   | { kind: "noKey" }
   | { kind: "unauthorized"; status: number; detail: string; reason?: string | null }
   | { kind: "rateLimited"; retryAfter?: number | null }
-  | { kind: "error"; status?: number | null; detail: string; reason?: string | null };
+  | { kind: "error"; status?: number | null; detail: string; reason?: string | null }
+  /** Not from Rust: the month's limit held it back, so nothing was sent (`chat.speak`). */
+  | { kind: "limitReached"; limit: number };
 
 const NOT_DESKTOP: TtsOutcome = { kind: "error", status: null, detail: "Text to speech needs the desktop app" };
 

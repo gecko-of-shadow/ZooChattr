@@ -6,6 +6,7 @@ import { EMPTY_PANE, paneChannels, trimPanes } from "@/lib/view/panes";
 import type { ThirdPartyProvider } from "@/lib/emotes/types";
 import { normalizeChannelName } from "@/lib/twitch/messages";
 import { DEFAULT_TTS_SETTINGS, sanitizeTtsSettings, type TtsSettings } from "@/lib/tts/settings";
+import { sanitizeTtsUsage, type TtsUsage } from "@/lib/tts/usage";
 
 export type { Skin } from "@/lib/themes";
 /** `grid`: several channels in boxes. `focused`: one channel fills the window (Single). */
@@ -159,6 +160,8 @@ export interface Settings {
 
   /** Chat read aloud with Google Chirp 3 HD voices. The API key is in the credential store. */
   tts: TtsSettings;
+  /** Characters sent to Google each month. A count, not a preference: Restore and Reset leave it alone. */
+  ttsUsage: TtsUsage;
 }
 
 /** Features that can be switched off for one channel without changing the global switches. */
@@ -286,12 +289,13 @@ export const DEFAULT_SETTINGS: Settings = {
   spellLanguage: "en-US",
   channelOverrides: {},
   tts: DEFAULT_TTS_SETTINGS,
+  ttsUsage: {},
 };
 
-/** Settings that are the user's preferences (everything but the channel list and view). */
+/** Settings that are the user's preferences (everything but the channel list, the view, the speech count and when chat was cleared). */
 export type PreferenceKey = Exclude<
   keyof Settings,
-  "version" | "channels" | "gridChannels" | "gridParked" | "focused" | "historyClearedAt"
+  "version" | "channels" | "gridChannels" | "gridParked" | "focused" | "historyClearedAt" | "ttsUsage"
 >;
 
 const pick = <T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T =>
@@ -436,6 +440,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     spellLanguage: sanitizeSpellLanguage(input.spellLanguage),
     channelOverrides: cleanChannelOverrides(input.channelOverrides),
     tts: sanitizeTtsSettings(input.tts),
+    ttsUsage: sanitizeTtsUsage(input.ttsUsage),
   };
 }
 
