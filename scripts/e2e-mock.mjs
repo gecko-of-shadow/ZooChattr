@@ -351,6 +351,21 @@ await step("7TV, BTTV and FFZ emotes render in chat", async () => {
   await shot("05b-third-party-emotes");
 });
 
+await step("the emote card under the pointer is solid: no blur, no shadow", async () => {
+  await page.locator('.chat-row img[alt="LilZ"]').last().hover();
+  const card = page.getByTestId("emote-card");
+  await card.getByText("LilZ").waitFor({ timeout: 3_000 });
+  await shot("05b2-emote-card");
+  const look = await card.evaluate((el) => {
+    const { backdropFilter, backgroundColor, borderTopWidth } = getComputedStyle(el);
+    return { backdropFilter, backgroundColor, borderTopWidth, shadow: /\bshadow-/.test(el.className) };
+  });
+  const seeThrough = /\/ 0?\.\d|rgba\(/.test(look.backgroundColor);
+  if (look.backdropFilter !== "none" || seeThrough || look.shadow || look.borderTopWidth !== "1px") throw new Error(JSON.stringify(look));
+  await page.mouse.move(0, 0);
+  await card.waitFor({ state: "detached", timeout: 3_000 });
+});
+
 await step("Tab finishes emote names and cycles the matches", async () => {
   const input = await messageBox(page, "geckotown");
   await input.fill("hi geck");
