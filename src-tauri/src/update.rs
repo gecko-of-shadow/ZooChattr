@@ -317,7 +317,7 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
     }
 
     let dest_new = dir.join(format!("{}.new", current_exe.file_name().unwrap().to_string_lossy()));
-    fs::copy(&new_exe, &dest_new).map_err(|err| format!("Couldn't place the new exe: {err}"))?;
+    place_new_exe(&new_exe, &dest_new)?;
 
     if cfg!(windows) {
         write_and_spawn_windows_helper(current_exe, &dest_new)?;
@@ -337,6 +337,14 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
             .map_err(|err| format!("Couldn't start the update helper: {err}"))?;
     }
     let _ = fs::remove_dir_all(&staging);
+    Ok(())
+}
+
+fn place_new_exe(from: &Path, to: &Path) -> Result<(), String> {
+    fs::copy(from, to).map_err(|err| format!("Couldn't place the new exe: {err}"))?;
+    // On disk before the swap, so a power cut right after it can't leave a ZooChattr.exe without its contents. An error
+    // here must not stop the update: only that protection is missing then.
+    let _ = fs::OpenOptions::new().write(true).open(to).and_then(|file| file.sync_all());
     Ok(())
 }
 
@@ -1056,6 +1064,68 @@ mod swap_tests {
         app.wait().unwrap();
         rig.wait_for_helper(20);
         rig.assert_swapped();
+    }
+
+    /// How many bytes this PC has written to the drive that holds `path`. None where Windows doesn't count them.
+    fn written_to_drive(path: &Path) -> Option<u64> {
+        use std::{ffi::c_void, os::windows::io::AsRawHandle, ptr::null_mut};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn DeviceIoControl(
+                device: *mut c_void,
+                code: u32,
+                input: *mut c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
+        const IOCTL_DISK_PERFORMANCE: u32 = 0x0007_0020;
+        let letter = path.to_str()?.get(..2)?;
+        let drive = fs::OpenOptions::new().access_mode(0).open(format!(r"\\.\{letter}")).ok()?;
+        // Room for a DISK_PERFORMANCE. Its second number is BytesWritten.
+        let mut counts = [0u64; 11];
+        let (size, mut returned) = (size_of_val(&counts) as u32, 0);
+        let (device, output) = (drive.as_raw_handle(), counts.as_mut_ptr().cast());
+        let ok = unsafe {
+            DeviceIoControl(device, IOCTL_DISK_PERFORMANCE, null_mut(), 0, output, size, &mut returned, null_mut())
+        };
+        (ok != 0).then_some(counts[1])
+    }
+
+    #[test]
+    fn the_new_exe_is_on_the_drive_before_the_swap() {
+        let rig = Rig::new("flushed");
+        // Big, so that what other programs write meanwhile can't pass for it, and of a kind no drive can squeeze.
+        let mut number = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut build = Vec::new();
+        while build.len() < 16 * 1024 * 1024 {
+            number ^= number << 13;
+            number ^= number >> 7;
+            number ^= number << 17;
+            build.extend_from_slice(&number.to_le_bytes());
+        }
+        let unpacked = rig.dir.join("unpacked.exe");
+        fs::write(&unpacked, &build).unwrap();
+        let Some(before) = written_to_drive(&rig.dir) else { return };
+        place_new_exe(&unpacked, &rig.new).unwrap();
+        let written = written_to_drive(&rig.dir).unwrap() - before;
+        assert!(written >= build.len() as u64, "a power cut would lose it: only {written} bytes are on the drive");
+        assert!(fs::read(&rig.new).unwrap() == build);
+    }
+
+    #[test]
+    fn a_new_exe_that_cant_be_flushed_is_still_placed() {
+        let rig = Rig::new("unflushed");
+        // The copy is read-only as well, so it can't be opened for writing.
+        let mut read_only = fs::metadata(&rig.new).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(&rig.new, read_only).unwrap();
+        let placed = rig.dir.join("placed.exe");
+        assert_eq!(place_new_exe(&rig.new, &placed), Ok(()));
+        assert!(fs::read(&placed).unwrap() == rig.new_bytes);
     }
 
     #[test]
