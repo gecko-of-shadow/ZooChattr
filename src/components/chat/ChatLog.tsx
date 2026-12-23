@@ -44,7 +44,7 @@ interface ChatLogProps {
   messages: ChatMessage[];
   /** Channel these messages belong to (used for per-channel feature overrides). */
   channel: string;
-  /** Changing this resets scroll position (switching channel or view). */
+  /** Changing this goes back to live chat (switching channel or view, or sending a message). */
   viewKey: string;
   empty?: ReactNode;
   /** Draws a "new since you left" divider after this message id. */

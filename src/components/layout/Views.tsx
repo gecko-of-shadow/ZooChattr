@@ -209,6 +209,7 @@ function ChannelLog({
 }) {
   const messages = useChat((s) => s.channels[login]?.messages);
   const readMarker = useChat((s) => s.channels[login]?.readMarker);
+  const sent = useChat((s) => s.channels[login]?.sent);
   // A fresh function here would redraw every visible row on each incoming line.
   const onNameClick = useCallback((name: string) => insertIntoComposer(`@${name} `, login), [login]);
   if (!messages) return null;
@@ -216,7 +217,7 @@ function ChannelLog({
     <ChatLog
       messages={messages}
       channel={login}
-      viewKey={viewKey}
+      viewKey={`${viewKey}:${sent}`}
       label={label}
       liveRows={liveRows}
       readMarker={readMarker}

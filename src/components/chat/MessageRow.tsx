@@ -304,7 +304,7 @@ function MessageRowInner({
         </>
       )}
       {message.pending === "failed" ? (
-        <div className="mt-0.5 flex items-center gap-1 text-[0.82em] text-danger-text">
+        <div className="mt-0.5 flex items-center gap-1 text-[0.82em] text-danger-text" data-not-sent={message.id}>
           <CircleAlert className="size-3.5 shrink-0" />
           Not sent: {message.failReason ?? "Twitch rejected the message."}
         </div>

@@ -545,8 +545,13 @@ wss.on("connection", (socket) => {
         const channel = rest[0].replace(/^#/, "").toLowerCase();
         const text = line.slice(line.indexOf(" :") + 2);
         sentMessages.push({ channel, text, nick: client.nick });
-        if (text.includes("fail-me")) {
-          return client.send(`@msg-id=msg_ratelimit :tmi.twitch.tv NOTICE #${channel} :Your message was not sent because you are sending messages too quickly.`);
+        if (text.includes("fail-me") || text.includes("fail-later")) {
+          // "fail-later": time to scroll up or leave the chat before the rejection comes.
+          setTimeout(
+            () => client.send(`@msg-id=msg_ratelimit :tmi.twitch.tv NOTICE #${channel} :Your message was not sent because you are sending messages too quickly.`),
+            text.includes("fail-later") ? 2_000 : 0,
+          );
+          return;
         }
         client.send(`@badge-info=;badges=moderator/1;color=#8FE05A;display-name=${USER.displayName};mod=1 :tmi.twitch.tv USERSTATE #${channel}`);
         const out = privmsgLine(channel, { ...USER, color: "#8FE05A", badges: "moderator/1" }, text);

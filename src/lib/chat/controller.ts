@@ -3,6 +3,7 @@ import { config } from "@/lib/config";
 import { rememberUsers, type ActiveUser } from "@/lib/chat/activeUsers";
 import { historyBoundary, isHistoryBoundary, sanitizeHistory, trimLiveBuffer } from "@/lib/chat/history";
 import { isUsableTime } from "@/lib/chat/messageTime";
+import { forgetNotSent, sayNotSent } from "@/lib/chat/notSent";
 import {
   GAP_OVERLAP_MS,
   HistoryServerError,
@@ -997,6 +998,7 @@ class ChatController {
       state: "sending",
       timer: setTimeout(() => this.expirePending(id), 10_000),
     });
+    this.patchChannel(channel, (c) => ({ ...c, sent: (c.sent ?? 0) + 1 }));
     return { ok: true };
   }
 
@@ -1071,6 +1073,7 @@ class ChatController {
       if (message.id.startsWith("send-") && message.text === echo.text) matchId = message.id;
     }
     if (!matchId) return false;
+    forgetNotSent(matchId);
     this.replaceMessage(echo.channel, matchId, () => echo);
     return true;
   }
@@ -1088,6 +1091,7 @@ class ChatController {
     const [pending] = this.pendingSends.splice(index, 1);
     clearTimeout(pending.timer);
     this.replaceMessage(channel, pending.id, (m) => ({ ...m, pending: "failed", failReason: reason }));
+    sayNotSent(pending.id, channel, reason, () => this.windowSeen);
     return true;
   }
 
@@ -1096,11 +1100,9 @@ class ChatController {
     if (index < 0) return;
     const [pending] = this.pendingSends.splice(index, 1);
     if (pending.state === "sending") {
-      this.replaceMessage(pending.channel, id, (m) => ({
-        ...m,
-        pending: "failed",
-        failReason: "Twitch never confirmed this message, so it probably wasn't sent.",
-      }));
+      const failReason = "Twitch never confirmed this message, so it probably wasn't sent.";
+      this.replaceMessage(pending.channel, id, (m) => ({ ...m, pending: "failed", failReason }));
+      sayNotSent(id, pending.channel, failReason, () => this.windowSeen);
     }
   }
 

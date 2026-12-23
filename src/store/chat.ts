@@ -23,6 +23,8 @@ export interface ChannelView {
   joinRequestedAt: number;
   /** Last message seen before switching away; a divider marks what came after. */
   readMarker?: string;
+  /** Goes up with each message you send here: that takes the chat's log back to live. */
+  sent?: number;
 }
 
 export type AuthView =

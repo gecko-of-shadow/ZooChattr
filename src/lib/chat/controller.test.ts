@@ -1720,6 +1720,152 @@ describe("chat controller view and history", () => {
     internal.write = undefined as unknown as typeof internal.write;
   });
 
+  describe("a message you send", () => {
+    const internal = chat as unknown as {
+      session: unknown;
+      write: { privmsg: () => boolean } | null;
+      enqueue: (message: ChatMessage) => void;
+      onReadMessage: (message: IrcMessage) => void;
+      onNotice: (message: IrcMessage, fromWrite: boolean) => void;
+    };
+    const irc = (command: string, channel: string, text: string, tags: Record<string, string>): IrcMessage => ({
+      raw: "",
+      tags,
+      prefix: "me!me@me.tmi.twitch.tv",
+      nick: "me",
+      command,
+      params: [`#${channel}`, text],
+    });
+    const reject = (channel: string, reason: string) =>
+      internal.onNotice(irc("NOTICE", channel, reason, { "msg-id": "msg_ratelimit" }), true);
+    /** Whether the red "Not sent" line is on screen with nothing over it. */
+    let lineInView = false;
+    const toasts = () => toast.getToasts().map((t) => ("title" in t ? [t.title, t.description] : []));
+
+    beforeEach(() => {
+      lineInView = false;
+      const redLine = {
+        getBoundingClientRect: () => ({ left: 0, top: 0, height: 10 }),
+        contains: (hit: unknown) => hit === redLine,
+      };
+      vi.stubGlobal("document", {
+        hasFocus: () => true,
+        querySelector: () => (lineInView ? redLine : null),
+        elementFromPoint: () => (lineInView ? redLine : null),
+      });
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+      toast.dismiss();
+      seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown", "lizardlounge"], channels: ["geckotown", "lizardlounge"] });
+      internal.session = { login: "me", userId: "1", clientId: "c", accessToken: "t", expiresAt: Date.now() + 60_000, scopes: [] };
+      internal.write = { privmsg: () => true };
+    });
+
+    afterEach(() => {
+      chat.setWindowSeen(true);
+      lineInView = true;
+      vi.advanceTimersByTime(20_000);
+      toast.dismiss();
+    });
+
+    it("takes that chat's log back to live; a refused one and everybody else's lines don't", () => {
+      const sent = (channel: string) => useChat.getState().channels[channel].sent ?? 0;
+      expect(chat.send("geckotown", "hello").ok).toBe(true);
+      expect(sent("geckotown")).toBe(1);
+      expect(sent("lizardlounge")).toBe(0);
+      internal.enqueue(line("geckotown", "somebody else"));
+      internal.enqueue({ ...line("geckotown", "me, on my phone"), self: true });
+      vi.advanceTimersByTime(100);
+      expect(chat.send("geckotown", "/ban someone").ok).toBe(false);
+      expect(sent("geckotown")).toBe(1);
+      expect(chat.send("geckotown", "hello again").ok).toBe(true);
+      expect(sent("geckotown")).toBe(2);
+    });
+
+    it("says in a toast that it wasn't sent, where and why, when you can't see its row", () => {
+      chat.send("lizardlounge", "hello");
+      reject("lizardlounge", "You are sending messages too quickly.");
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([["Your message to #lizardlounge wasn't sent", "You are sending messages too quickly."]]);
+    });
+
+    it("says it too when Twitch never confirms the message", () => {
+      chat.send("geckotown", "hello");
+      vi.advanceTimersByTime(9_900);
+      expect(toasts()).toEqual([]);
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([
+        ["Your message to #geckotown wasn't sent", "Twitch never confirmed this message, so it probably wasn't sent."],
+      ]);
+    });
+
+    it("needs no toast when you can read the red line under it", () => {
+      lineInView = true;
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(3_000);
+      lineInView = false;
+      vi.advanceTimersByTime(3_000);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("says it after all when busy chat pushes the red line away before you could read it", () => {
+      lineInView = true;
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(600);
+      expect(toasts()).toEqual([]);
+      lineInView = false;
+      vi.advanceTimersByTime(600);
+      expect(toasts()).toHaveLength(1);
+    });
+
+    it("takes the toast away as soon as the red line comes into view", () => {
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toHaveLength(1);
+      lineInView = true;
+      vi.advanceTimersByTime(300);
+      expect(toasts()).toEqual([]);
+      lineInView = false;
+      vi.advanceTimersByTime(3_000);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("takes the toast away when Twitch confirms the message after all", () => {
+      chat.send("geckotown", "hello");
+      vi.advanceTimersByTime(11_000);
+      expect(toasts()).toHaveLength(1);
+      internal.onReadMessage(irc("PRIVMSG", "geckotown", "hello", { id: "twitch-1", "tmi-sent-ts": String(Date.now()) }));
+      vi.advanceTimersByTime(3_000);
+      expect(useChat.getState().channels.geckotown.messages.map((m) => [m.id, m.pending])).toEqual([["twitch-1", undefined]]);
+      expect(toasts()).toEqual([]);
+    });
+
+    it("waits with the toast while the window is in the tray", () => {
+      chat.send("geckotown", "hello");
+      chat.setWindowSeen(false);
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(60_000);
+      expect(toasts()).toEqual([]);
+      chat.setWindowSeen(true);
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([["Your message to #geckotown wasn't sent", "Slow down."]]);
+    });
+
+    it("stops looking for the red line once you closed the toast", () => {
+      const before = vi.getTimerCount();
+      chat.send("geckotown", "hello");
+      reject("geckotown", "Slow down.");
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toHaveLength(1);
+      toast.dismiss();
+      vi.advanceTimersByTime(1_000);
+      expect(toasts()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(before);
+    });
+  });
+
   it("clears a reply aimed at a channel you leave", () => {
     seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown", "other"] });
     useUi.setState({

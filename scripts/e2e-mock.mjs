@@ -820,6 +820,64 @@ await step("scrolling up pauses the feed; the toe-pad button sticks back to live
   await pill.waitFor({ state: "detached", timeout: 3_000 });
 });
 
+/** Turns the wheel until the log pauses (one turn can be lost while older rows get their real height). */
+const scrollUp = async (log) => {
+  const pill = page.getByRole("button", { name: /(Stick|Back) to live chat/ });
+  const box = await log.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 10 && !(await pill.isVisible()); i++) {
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(200);
+  }
+  await pill.waitFor({ timeout: 1_000 });
+  return pill;
+};
+
+await step("sending a message while scrolled up goes back to live; somebody else's line doesn't", async () => {
+  const input = await messageBox(page, "geckotown");
+  const pill = await scrollUp(page.getByLabel("Chat messages"));
+  await mockPost("/__say?channel=geckotown&text=" + encodeURIComponent("said while you read back"));
+  await page.getByRole("button", { name: /\d+ new · / }).waitFor({ timeout: 5_000 });
+  await input.fill("my own line, from further up");
+  await input.press("Enter");
+  await pill.waitFor({ state: "detached", timeout: 3_000 });
+  await rowsWith("my own line, from further up").first().waitFor({ timeout: 3_000 });
+});
+
+await step("a failed message you can't see is said in a toast, until its red line is in view", async () => {
+  const input = await messageBox(page, "geckotown");
+  await input.fill("please fail-later");
+  await input.press("Enter");
+  const pill = await scrollUp(page.getByLabel("Chat messages"));
+  const toast = page.locator("[data-sonner-toast]", { hasText: "Your message to #geckotown wasn't sent" });
+  await toast.getByText(/sending messages too quickly/).waitFor({ timeout: 6_000 });
+  await shot("05a2-not-sent-toast");
+  await pill.click();
+  await rowsWith("please fail-later").getByText(/^Not sent: /).waitFor({ timeout: 3_000 });
+  await toast.waitFor({ state: "detached", timeout: 3_000 });
+});
+
+await step("narrow window: sending brings a stacked pane, and your message, back into view", async () => {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await view(2);
+  await page.getByText(/panes are stacked/).waitFor({ timeout: 3_000 });
+  await page.getByTestId("grid-canvas").evaluate((el) => (el.scrollTop = 0));
+  const input = await messageBox(page, "geckotown");
+  await input.fill("said in a narrow window");
+  await input.press("Enter");
+  const row = rowsWith("said in a narrow window").first();
+  await row.waitFor({ timeout: 3_000 });
+  await page.waitForTimeout(300);
+  const inView = await row.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.left + 40, box.bottom - 6));
+  });
+  if (!inView) throw new Error("your own message is out of sight");
+  await page.setViewportSize(size);
+  await view(1);
+});
+
 await step("the shared message box sends to the focused grid pane", async () => {
   await view(2);
   const box = page.getByRole("region", { name: "#lizardlounge chat" });

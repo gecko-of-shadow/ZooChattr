@@ -414,6 +414,8 @@ export function Composer({ channel, compact = false }: { channel: string | null;
       setError(null);
       setCompletion(null);
       if (replyTo) clearReplyTarget(channel);
+      // Panes stacked in a narrow window: yours may be scrolled out of sight, and your message with it.
+      document.querySelector(`[data-grid-channel="${CSS.escape(channel)}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (result.error) {
       setError(result.error);
     }
