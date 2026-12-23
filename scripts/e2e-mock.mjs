@@ -701,6 +701,14 @@ await step("a mention in a chat that isn't on screen shows in the bottom bar; a 
   await page.locator('[data-single-header="lizardlounge"]').waitFor({ timeout: 3_000 });
   await count.waitFor({ state: "detached", timeout: 3_000 });
   await openAlone("geckotown");
+  // By keyboard the focus must not get lost with the button.
+  await mockPost("/__say?channel=lizardlounge&text=" + encodeURIComponent("@geckotester once more"));
+  await count.focus({ timeout: 5_000 });
+  await page.keyboard.press("Enter");
+  await count.waitFor({ state: "detached", timeout: 3_000 });
+  await page.waitForTimeout(150);
+  if (await page.evaluate(() => document.activeElement === document.body)) throw new Error("opening the chat by keyboard lost the focus");
+  await openAlone("geckotown");
 });
 await mockPost("/__quiet/off"); // resume even if a step above failed
 

@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { closePicker, openSettings, useUi } from "@/store/ui";
 import { countLabel } from "./ChannelPicker";
+import { focusMessageBox } from "@/lib/view/focusMessageBox";
 import { ConnectionDot } from "./ChatHeader";
 import { ViewSwitch } from "./ViewSwitch";
 
@@ -46,6 +47,8 @@ function MentionsElsewhere() {
         // An open channel picker would cover the chat.
         closePicker(false);
         chat.focus(away.top);
+        // This button goes away with its count, and the focus would go with it.
+        requestAnimationFrame(() => focusMessageBox(away.top));
       }}
       aria-label={label}
       data-mentions

@@ -476,10 +476,10 @@ function describeCheck(check: ServerCheck, channel: string | undefined): FieldSt
       text: check.problem === "unauthorized" ? "The history server turned down that token. Paste the READ_TOKEN you gave wrangler." : check.message,
     };
   }
-  if (!channel) return { error: false, text: "Connected. Missed chat fills in each time ZooChattr starts." };
+  if (!channel) return { error: false, text: "Connected. Missed chat fills in each time ZooChattr starts or reconnects." };
   return check.recorded
-    ? { error: false, text: `Connected. #${channel} is recorded, so missed chat fills in each time ZooChattr starts.` }
-    : { error: false, text: `Connected, but the logger doesn't record #${channel}. The channels it records fill in at startup.` };
+    ? { error: false, text: `Connected. #${channel} is recorded, so missed chat fills in each time ZooChattr starts or reconnects.` }
+    : { error: false, text: `Connected, but the logger doesn't record #${channel}. The channels it records fill in.` };
 }
 
 /** The chat logger's address (settings.json) and read token (credential store; Settings can save it, not read it). */
@@ -536,7 +536,7 @@ function HistoryServerField() {
       // With a built-in address the "History server is off." line below already says so.
       if (!server) setStatus(builtIn ? null : { error: false, text: "History server off." });
       // Only a freshly pasted token is tested; a saved one is never shown or sent anywhere but the history server at startup.
-      else if (!typed) setStatus({ error: false, text: "Saved. Missed chat fills in each time ZooChattr starts." });
+      else if (!typed) setStatus({ error: false, text: "Saved. Missed chat fills in each time ZooChattr starts or reconnects." });
       else setStatus(describeCheck(await checkHistoryServer(server, typed, firstChannel ?? "zoochattr"), firstChannel));
     } catch (err) {
       setStatus({ error: true, text: `Couldn't save the token: ${err instanceof Error ? err.message : String(err)}` });
@@ -651,7 +651,7 @@ function PublicHistoryRow() {
           >
             recent-messages.robotty.de
           </button>{" "}
-          for what was said while ZooChattr was closed. It keeps 24 hours (newest 800 lines) and learns which channels you open.
+          for what was said while ZooChattr was closed or offline. It keeps 24 hours (newest 800 lines) and learns which channels you open.
         </span>
       </Label>
       <Switch id="pref-public-history" checked={value} onCheckedChange={(checked) => chat.updateSettings({ publicRecentMessages: checked })} />
