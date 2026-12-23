@@ -294,19 +294,29 @@ fn shell_single_quote(text: &str) -> String {
 }
 
 fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String> {
-    let dir = current_exe
-        .parent()
-        .ok_or_else(|| "Couldn't find this program's folder.".to_string())?;
     // Checked before any file is written: a refused update leaves everything as it was.
     let zip_bytes = download_checked_zip(download_url)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
-    let staging = std::env::temp_dir().join(format!("zoochattr-update-{stamp}"));
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging).map_err(|err| format!("Couldn't make a temp folder: {err}"))?;
+    install_zip(current_exe, zip_bytes, &std::env::temp_dir().join(format!("zoochattr-update-{stamp}")))
+}
 
+/// Unpacks the new exe in `staging`, a temp folder of its own, and starts the swap.
+fn install_zip(current_exe: &Path, zip_bytes: Vec<u8>, staging: &Path) -> Result<(), String> {
+    let _ = fs::remove_dir_all(staging);
+    fs::create_dir_all(staging).map_err(|err| format!("Couldn't make a temp folder: {err}"))?;
+    let done = unpack_and_start_helper(current_exe, zip_bytes, staging);
+    // Whether that worked or not: the folder holds a whole copy of the exe.
+    let _ = fs::remove_dir_all(staging);
+    done
+}
+
+fn unpack_and_start_helper(current_exe: &Path, zip_bytes: Vec<u8>, staging: &Path) -> Result<(), String> {
+    let dir = current_exe
+        .parent()
+        .ok_or_else(|| "Couldn't find this program's folder.".to_string())?;
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|err| format!("Couldn't open the zip: {err}"))?;
     let index = find_exe_in_zip(&mut archive)?;
     let mut file = archive.by_index(index).map_err(|err| err.to_string())?;
@@ -323,7 +333,7 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
         write_and_spawn_windows_helper(current_exe, &dest_new)?;
     } else {
         // The script must not live in `staging`: that folder is deleted as soon as `sh` starts.
-        let helper = std::env::temp_dir().join(format!("zoochattr-apply-{stamp}.sh"));
+        let helper = staging.with_extension("sh");
         let script = format!(
             "#!/bin/sh\nsleep 1\nmv -f {new} {current}\nchmod +x {current}\nexec {current} &\nrm -f {helper}\n",
             new = shell_single_quote(&dest_new.display().to_string()),
@@ -336,7 +346,6 @@ fn apply_update_to(current_exe: &Path, download_url: &str) -> Result<(), String>
             .spawn()
             .map_err(|err| format!("Couldn't start the update helper: {err}"))?;
     }
-    let _ = fs::remove_dir_all(&staging);
     Ok(())
 }
 
@@ -1126,6 +1135,42 @@ mod swap_tests {
         let placed = rig.dir.join("placed.exe");
         assert_eq!(place_new_exe(&rig.new, &placed), Ok(()));
         assert!(fs::read(&placed).unwrap() == rig.new_bytes);
+    }
+
+    /// A release zip with this exe in it.
+    fn release_zip(exe: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("ZooChattr-portable/ZooChattr.exe", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(exe).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_failed_install_leaves_nothing_in_the_temp_folder() {
+        let rig = Rig::new("nowrite");
+        fs::remove_file(&rig.new).unwrap();
+        // Like Program Files: a folder where no file may be added.
+        deny_everyone(rig.current.parent().unwrap(), "WD");
+        let staging = rig.dir.join("staging");
+        let failed = install_zip(&rig.current, release_zip(&rig.new_bytes), &staging).unwrap_err();
+        assert!(failed.starts_with("Couldn't place the new exe"), "{failed}");
+        assert!(!staging.exists(), "a whole copy of the exe stays behind after every try");
+        rig.assert_old_kept();
+    }
+
+    #[test]
+    fn a_whole_install_swaps_the_exe_and_tidies_up() {
+        let rig = Rig::in_folder("whole", "Zoé & Max ^ 100% (été)");
+        fs::remove_file(&rig.new).unwrap();
+        let mut app = rig.run_old_app(5);
+        let staging = rig.dir.join("staging");
+        assert_eq!(install_zip(&rig.current, release_zip(&rig.new_bytes), &staging), Ok(()));
+        assert!(!staging.exists());
+        rig.assert_old_kept();
+        app.wait().unwrap();
+        rig.wait_for_helper(20);
+        rig.assert_swapped();
     }
 
     #[test]
