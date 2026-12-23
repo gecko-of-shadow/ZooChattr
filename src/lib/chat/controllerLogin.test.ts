@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chat } from "@/lib/chat/controller";
@@ -25,6 +26,7 @@ interface Internals {
   pollAuthRetryAt: number;
   loginSlow: boolean;
   exitFlushListening: boolean;
+  settingsUiOnly: boolean;
   renewedAt: number;
   refusedToken: string | null;
 }
@@ -40,6 +42,7 @@ function forgetLogin(): void {
     pollAuthRetryAt: 0,
     loginSlow: false,
     exitFlushListening: false,
+    settingsUiOnly: false,
     renewedAt: 0,
     refusedToken: null,
   } satisfies Partial<Internals>);
@@ -510,7 +513,7 @@ describe("starting with a saved login", () => {
     internal.read.joinHistory = [];
     internal.flush();
     forgetLogin();
-    useChat.setState({ auth: { status: "anonymous" }, settings: DEFAULT_SETTINGS, channels: {}, ready: false });
+    useChat.setState({ auth: { status: "anonymous" }, settings: DEFAULT_SETTINGS, channels: {}, ready: false, appInfo: null });
     vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -823,5 +826,75 @@ describe("starting with a saved login", () => {
     const { after, saved } = await quit();
     expect(after).toBeLessThanOrEqual(1_000);
     expect(saved).toEqual(expired);
+  });
+
+  /** The event that tells every window the login is gone, with the listener App.tsx has for it. Returns how many came. */
+  async function countLogouts(): Promise<() => number> {
+    let count = 0;
+    await listen("session-changed", () => {
+      count++;
+      void chat.pullSessionFromDisk();
+    });
+    return () => count;
+  }
+
+  it("stays logged out when the saved login can't be deleted, and says that it's still there", async () => {
+    await startApp(twitch.login());
+    const logouts = await countLogouts();
+    // As it reads on Windows, where a command that fails rejects with plain text.
+    useChat.setState((s) => ({ appInfo: s.appInfo && { ...s.appInfo, tokenStore: "Windows Credential Manager" } }));
+    vi.mocked(platform.clearSession).mockRejectedValue("Access is denied");
+    const warning = vi.spyOn(toast, "warning");
+    void chat.logout();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(useChat.getState()).toMatchObject({ auth: { status: "anonymous" }, write: null });
+    expect(internal.session).toBeNull();
+    expect(logouts()).toBe(0);
+    expect(warning.mock.calls).toEqual([
+      [
+        "Logged out, but your saved login couldn't be removed",
+        {
+          description:
+            "Windows Credential Manager said: Access is denied. ZooChattr may log you in again at the next start. If it does, log out again.",
+        },
+      ],
+    ]);
+  });
+
+  it("tells the other window when the saved login is deleted", async () => {
+    await startApp(twitch.login());
+    const logouts = await countLogouts();
+    const warning = vi.spyOn(toast, "warning");
+    void chat.logout();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(stored).toBeNull();
+    expect(logouts()).toBe(1);
+    expect(useChat.getState().auth.status).toBe("anonymous");
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("the settings window doesn't claim a logout that didn't happen", async () => {
+    stored = twitch.login();
+    Object.assign(internal, { settingsUiOnly: true });
+    useChat.setState({ appInfo: null, auth: { status: "logged_in", login: "me", userId: "42", remembered: true } });
+    const logouts = await countLogouts();
+    vi.mocked(platform.clearSession).mockRejectedValueOnce("Access is denied");
+    const failed = vi.spyOn(toast, "error");
+    await chat.logout();
+    await vi.dynamicImportSettled();
+    expect(useChat.getState().auth.status).toBe("logged_in");
+    expect(logouts()).toBe(0);
+    expect(failed).toHaveBeenCalledWith("Couldn't log out", {
+      description: "The credential store said: Access is denied. You're still logged in. Try again.",
+    });
+
+    await chat.logout();
+    await vi.dynamicImportSettled();
+    expect(useChat.getState().auth.status).toBe("anonymous");
+    expect(logouts()).toBe(1);
   });
 });

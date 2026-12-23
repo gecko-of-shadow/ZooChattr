@@ -657,9 +657,12 @@ class ChatController {
     if (this.settingsUiOnly) {
       // Settings never holds tokens — clear the keyring and tell main to drop its session.
       if (get().auth.status !== "logged_in" && !session) return;
+      const failure = await this.deleteSavedLogin();
+      if (failure) {
+        toast.error("Couldn't log out", { description: `${failure} You're still logged in. Try again.` });
+        return;
+      }
       this.setSession(null);
-      await platform.clearSession().catch(() => undefined);
-      void this.broadcastSessionChanged();
       if (reason) toast.warning(reason);
       else toast("Logged out", { description: "Still reading chat anonymously." });
       return;
@@ -678,13 +681,29 @@ class ChatController {
       channels: Object.fromEntries(Object.entries(s.channels).map(([k, c]) => [k, { ...c, me: undefined }])),
     }));
     this.read.restart("Switching to anonymous reading");
-    await platform.clearSession().catch(() => undefined);
-    void this.broadcastSessionChanged();
+    const failure = await this.deleteSavedLogin();
     if (reason) toast.warning(reason);
     else {
       void revokeToken(session.clientId, session.accessToken);
-      toast("Logged out", { description: "Still reading chat anonymously." });
+      if (!failure) toast("Logged out", { description: "Still reading chat anonymously." });
+      else {
+        toast.warning("Logged out, but your saved login couldn't be removed", {
+          description: `${failure} ZooChattr may log you in again at the next start. If it does, log out again.`,
+        });
+      }
     }
+  }
+
+  /** Null when it's gone, else what the credential store said. */
+  private async deleteSavedLogin(): Promise<string | null> {
+    try {
+      await platform.clearSession();
+    } catch (err) {
+      return `${get().appInfo?.tokenStore ?? "The credential store"} said: ${errorText(err)}.`;
+    }
+    // Only now: a window that hears this and still finds the saved login would log in with it again.
+    void this.broadcastSessionChanged();
+    return null;
   }
 
   // ---------------------------------------------------------------- connections
