@@ -262,7 +262,7 @@ function VoiceRows({ hasKey }: { hasKey: boolean }) {
   };
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <span className="text-sm">Voices</span>
         <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="Voices">
           {(
@@ -292,7 +292,7 @@ function VoiceRows({ hasKey }: { hasKey: boolean }) {
           ? "Each new chatter gets one of the 30 voices no one else has, until all 30 are in use. Chosen voices below always win."
           : "Every chatter uses the voice below, except chatters with a chosen voice."}
       </p>
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <Label htmlFor="pref-tts-voice" className="text-sm font-normal">
           {tts.voiceMode === "single" ? "Voice" : "Voice for tests"}
         </Label>
@@ -360,7 +360,7 @@ function FilterRows() {
           <span className="text-xs text-muted-foreground">characters</span>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <span className="text-sm">When chat is busy</span>
         <div className="flex rounded-lg border bg-muted/60 p-0.5" role="radiogroup" aria-label="When chat is busy">
           {(
@@ -469,8 +469,8 @@ function ChatterVoiceRows({ hasKey }: { hasKey: boolean }) {
       {sorted.length ? (
         <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border" data-testid="tts-chatter-list">
           {sorted.map((c) => (
-            <li key={c.login} className="flex items-center gap-2 px-2 py-1">
-              <span className="min-w-0 flex-1 truncate font-mono text-xs">{c.login}</span>
+            <li key={c.login} className="flex flex-wrap items-center gap-2 px-2 py-1">
+              <span className="min-w-0 flex-1 basis-45 truncate font-mono text-xs">{c.login}</span>
               <VoiceSelect
                 label={`Voice for ${c.login}`}
                 value={c.voice}
@@ -548,9 +548,9 @@ function ChatterVoiceRows({ hasKey }: { hasKey: boolean }) {
               {preview.entries.map((entry, i) => {
                 const bad = entry.status === "badName" || entry.status === "badVoice" || entry.status === "badFormat";
                 return (
-                  <li key={i} className={cn("flex gap-2", bad && "text-danger-text")}>
+                  <li key={i} className={cn("flex flex-wrap justify-end gap-x-2", bad && "text-danger-text")}>
                     <span className="w-10 shrink-0 text-muted-foreground">L{entry.line}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono">{entry.login ?? entry.text}</span>
+                    <span className="min-w-0 flex-1 basis-45 truncate font-mono">{entry.login ?? entry.text}</span>
                     <span className="w-24 shrink-0">{entry.voice ?? ""}</span>
                     <span className="w-24 shrink-0 text-right">{PASTE_STATUS_LABEL[entry.status]}</span>
                   </li>
