@@ -1,4 +1,5 @@
 import { CONCRETE_SKINS, DEFAULT_AUTO_DARK, DEFAULT_AUTO_LIGHT, DEFAULT_SKIN, SKIN_ORDER, type ConcreteSkin, type Skin } from "@/lib/themes";
+import { isUsableTime } from "@/lib/chat/messageTime";
 import { parseHistoryServer } from "@/lib/chat/remoteHistory";
 import { viewForSlots } from "@/lib/gridLayout";
 import { EMPTY_PANE, paneChannels, trimPanes } from "@/lib/view/panes";
@@ -94,6 +95,8 @@ export interface Settings {
    * chat from the public recent-messages service (recent-messages.robotty.de). It learns which channels you open.
    */
   publicRecentMessages: boolean;
+  /** When you last cleared the saved chat (ms, 0: never). Chat up to then isn't filled in again. */
+  historyClearedAt: number;
   /** Ask GitHub for a newer portable build when ZooChattr starts (and every few hours). */
   autoCheckUpdates: boolean;
   /**
@@ -257,6 +260,7 @@ export const DEFAULT_SETTINGS: Settings = {
   historyServer: "",
   historyServerOff: false,
   publicRecentMessages: true,
+  historyClearedAt: 0,
   autoCheckUpdates: true,
   confirmChannelSwitch: true,
   clientId: "",
@@ -285,7 +289,10 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Settings that are the user's preferences (everything but the channel list and view). */
-export type PreferenceKey = Exclude<keyof Settings, "version" | "channels" | "gridChannels" | "gridParked" | "focused">;
+export type PreferenceKey = Exclude<
+  keyof Settings,
+  "version" | "channels" | "gridChannels" | "gridParked" | "focused" | "historyClearedAt"
+>;
 
 const pick = <T extends string | number>(value: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback;
@@ -399,6 +406,7 @@ export function sanitizeSettings(raw: unknown): Settings {
         ? input.historyServerOff
         : "historyServer" in input && !(typeof input.historyServer === "string" && parseHistoryServer(input.historyServer)),
     publicRecentMessages: bool(input.publicRecentMessages, DEFAULT_SETTINGS.publicRecentMessages),
+    historyClearedAt: isUsableTime(input.historyClearedAt) ? input.historyClearedAt : 0,
     autoCheckUpdates: bool(input.autoCheckUpdates, DEFAULT_SETTINGS.autoCheckUpdates),
     confirmChannelSwitch: bool(input.confirmChannelSwitch, DEFAULT_SETTINGS.confirmChannelSwitch),
     clientId: typeof input.clientId === "string" ? input.clientId.trim() : "",

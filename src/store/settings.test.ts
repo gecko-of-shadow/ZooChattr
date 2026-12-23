@@ -90,6 +90,17 @@ describe("sanitizeSettings", () => {
     expect(sanitizeSettings({ rememberChatHistory: false }).rememberChatHistory).toBe(false);
   });
 
+  it("keeps when chat was last cleared, and takes anything but a real time for never", () => {
+    expect(DEFAULT_SETTINGS.historyClearedAt).toBe(0);
+    const at = Date.UTC(2026, 11, 22);
+    const saved = sanitizeSettings({ historyClearedAt: at });
+    expect(saved.historyClearedAt).toBe(at);
+    expect(readBackup(JSON.stringify(makeBackup(saved)))?.historyClearedAt).toBe(at);
+    for (const junk of [undefined, null, "yesterday", String(at), -1, Number.NaN, 1e18]) {
+      expect(sanitizeSettings({ historyClearedAt: junk }).historyClearedAt).toBe(0);
+    }
+  });
+
   it("never changes Start with Windows or Close to tray that a user already saved", () => {
     const saved = sanitizeSettings({ startOnLogin: true, closeToTray: false });
     expect(saved).toMatchObject({ startOnLogin: true, closeToTray: false });

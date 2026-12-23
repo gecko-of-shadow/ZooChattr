@@ -784,7 +784,12 @@ class ChatController {
   private onReadMessage(message: IrcMessage): void {
     // The tag itself: a line without one gets the PC clock's time, and that clock is what this is there to check.
     const sentAt = Number(message.tags["tmi-sent-ts"]);
-    if (isUsableTime(sentAt) && sentAt > this.twitchTime) this.twitchTime = sentAt;
+    if (isUsableTime(sentAt) && sentAt > this.twitchTime) {
+      this.twitchTime = sentAt;
+      // Chat cleared "after" a line that comes in now: the PC clock ran ahead then. Left like that, it would keep new
+      // chat from being filled in until that time comes.
+      if (sentAt + OVERLAP_MS < get().settings.historyClearedAt) this.updateSettings({ historyClearedAt: sentAt });
+    }
     const self = this.session?.login;
     switch (message.command) {
       case "PRIVMSG": {
@@ -1589,7 +1594,15 @@ class ChatController {
     toast("Chat history cleared", { description: "Saved logs for every channel are gone." });
   }
 
+  /** Chat up to now stays away: it isn't asked for or filled in again. */
+  private rememberClear(): void {
+    // Lines have Twitch's time: with a PC clock that is behind, the last ones would seem to come after the clear.
+    const shown = Object.values(get().channels).map((view) => newestTwitchTime(view.messages) ?? 0);
+    this.updateSettings((s) => ({ historyClearedAt: Math.max(s.historyClearedAt, Date.now(), this.twitchTime, ...shown) }));
+  }
+
   private forgetShownHistory(): void {
+    this.rememberClear();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
     set((state) => ({
@@ -1608,6 +1621,8 @@ class ChatController {
         delete next.focused;
         delete next.mode;
         delete next.version;
+        // A backup from before you cleared the chat doesn't bring it back.
+        next.historyClearedAt = Math.max(current.historyClearedAt, source.historyClearedAt);
         // Keep the view pointing at a channel we actually have, and the pins within the (possibly new) view size.
         // Same view size: a pane emptied on purpose stays empty.
         const slots = next.gridSlots ?? current.gridSlots;
@@ -1803,8 +1818,9 @@ class ChatController {
   }
 
   /**
-   * Asks for each channel's lines since the newest saved one: your own history server (Settings → History server)
-   * when it has a read token and records the channel, else the public recent-messages service when allowed.
+   * Asks for each channel's lines since the newest saved one (or since you cleared the chat): your own history server
+   * (Settings → History server) when it has a read token and records the channel, else the public recent-messages
+   * service when allowed.
    */
   private async fetchServerHistory(channels: string[]): Promise<ServerFill[]> {
     const settings = get().settings;
@@ -1825,7 +1841,7 @@ class ChatController {
     return Promise.all(
       channels.map(async (channel): Promise<ServerFill> => {
         const newest = newestTwitchTime(get().channels[channel]?.messages ?? []);
-        const after = newest === undefined ? undefined : newest - OVERLAP_MS;
+        const after = Math.max(newest === undefined ? 0 : newest - OVERLAP_MS, settings.historyClearedAt) || undefined;
         let error: unknown = ownProblem;
         if (askOwn) {
           try {
@@ -1865,13 +1881,18 @@ class ChatController {
   }
 
   private mergeServerLines(channel: string, result: FillResult, source: FillSource): void {
-    const incoming = serverMessages(result.lines, this.session?.login).map((message) => this.withHighlight(message));
+    // Checked again here: you can clear the chat while a fill is on its way.
+    const { historyClearedAt } = get().settings;
+    const lines = serverMessages(result.lines, this.session?.login);
+    const incoming = lines.filter((message) => message.ts > historyClearedAt).map((message) => this.withHighlight(message));
     if (!incoming.length) return;
+    // What is missing further back was cleared too, if some of these were.
+    const truncated = result.truncated && incoming.length === lines.length;
     // A line still in the 80ms paint queue counts as already here.
     this.flush();
     let changed = false;
     this.patchChannel(channel, (view) => {
-      const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, result.truncated, source));
+      const merged = mergeServerMessages(view.messages, incoming, channel, (fresh) => fillNote(channel, fresh, truncated, source));
       changed = merged.messages !== view.messages;
       for (const message of [...merged.echoed, ...merged.added]) this.rememberId(channel, message);
       return changed ? { ...view, messages: this.capMessages(merged.messages) } : view;
@@ -1990,6 +2011,7 @@ class ChatController {
   }
 
   private async forgetAllHistory(): Promise<void> {
+    this.rememberClear();
     this.stopHistoryFlush();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();

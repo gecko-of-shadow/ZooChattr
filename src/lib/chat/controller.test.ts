@@ -7,7 +7,7 @@ import { emoteRegistry } from "@/lib/emotes/registry";
 import * as platform from "@/lib/platform";
 import { settingsLoadFailure } from "@/lib/platform";
 import { newChannelView, useChat } from "@/store/chat";
-import { DEFAULT_SETTINGS, NOT_SAVED_NOTE, restoreSummary } from "@/store/settings";
+import { DEFAULT_SETTINGS, NOT_SAVED_NOTE, restoreSummary, sanitizeSettings } from "@/store/settings";
 import { useUi } from "@/store/ui";
 import type { ChatMessage } from "@/lib/twitch/types";
 import { parseIrcLine, type IrcMessage } from "@/lib/irc/parser";
@@ -884,6 +884,121 @@ describe("chat controller view and history", () => {
     });
     await chat.clearSavedHistory();
     expect(useChat.getState().channels.geckotown.messages).toEqual([]);
+  });
+
+  describe("chat you cleared", () => {
+    const internal = chat as unknown as ServerInternals;
+    const MINUTE = 60_000;
+    /** What recent-messages holds. It sends all of it whatever it's asked, so only ZooChattr can leave lines out. */
+    let service: string[];
+    let asked: URL[];
+
+    beforeEach(() => {
+      service = [serverLine("old-1", Date.now() - 10 * MINUTE, "before the clear")];
+      asked = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        asked.push(new URL(String(input)));
+        return serverAnswer(service);
+      });
+      vi.spyOn(platform, "clearChatHistory").mockImplementation(async () => void memory.delete(HISTORY_KEY));
+      seed({ mode: "focused", focused: "geckotown", gridChannels: ["geckotown"], channels: ["geckotown"], remember: true, publicHistory: true });
+      putMessage("geckotown", { ...line("geckotown", "before the clear", "old-1"), ts: Date.now() - 10 * MINUTE });
+    });
+
+    const fill = async () => internal.applyServerHistory(await internal.fetchServerHistory(["geckotown"]));
+    /** Chat lines on screen: no notes, no divider. */
+    const shown = () =>
+      useChat
+        .getState()
+        .channels.geckotown.messages.filter((message) => message.kind === "chat")
+        .map((message) => message.text);
+
+    /** Quits, and starts again minutes later with the settings and the log that were saved. */
+    async function restart(): Promise<void> {
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      resetHistoryBookkeeping();
+      const settings = sanitizeSettings(JSON.parse(memory.get(SETTINGS_KEY) ?? "{}"));
+      useChat.setState({ settings, channels: { geckotown: newChannelView("geckotown") } });
+      await internal.restoreHistory(["geckotown"]);
+      await fill();
+    }
+
+    it("stays away after a restart; what was said later is filled in", async () => {
+      const clearedAt = Date.now();
+      await chat.clearSavedHistory();
+      expect(shown()).toEqual([]);
+      service.push(serverLine("new-1", clearedAt + MINUTE, "after the clear"));
+      await restart();
+      expect(asked[0].searchParams.get("after")).toBe(String(clearedAt));
+      expect(shown()).toEqual(["after the clear"]);
+      expect(parseLog(memory.get(HISTORY_KEY)).map((message) => message.text)).toEqual([
+        "Filled in 1 message from recent-messages.",
+        "after the clear",
+      ]);
+    });
+
+    it("stays away when a fill was already on its way", async () => {
+      useChat.setState({ channels: { geckotown: newChannelView("geckotown") } });
+      const filling = internal.fetchServerHistory(["geckotown"]);
+      await chat.clearSavedHistory();
+      internal.applyServerHistory(await filling);
+      expect(useChat.getState().channels.geckotown.messages).toEqual([]);
+      expect(memory.has(HISTORY_KEY)).toBe(false);
+    });
+
+    it("stays away when you cleared it by turning history off", async () => {
+      chat.updateSettings({ rememberChatHistory: false });
+      await restart();
+      expect(asked).toEqual([]);
+      service.push(serverLine("new-1", Date.now(), "after the clear"));
+      chat.updateSettings({ rememberChatHistory: true });
+      await restart();
+      expect(shown()).toEqual(["after the clear"]);
+    });
+
+    it("stays away after an older backup is restored or the settings are reset", async () => {
+      const clearedAt = Date.now();
+      await chat.clearSavedHistory();
+      chat.restoreBackup({ ...DEFAULT_SETTINGS, historyClearedAt: clearedAt - 60 * MINUTE });
+      expect(useChat.getState().settings.historyClearedAt).toBe(clearedAt);
+      chat.resetPreferences();
+      expect(useChat.getState().settings.historyClearedAt).toBe(clearedAt);
+      await restart();
+      expect(shown()).toEqual([]);
+
+      // Cleared later on the PC the backup is from.
+      chat.restoreBackup({ ...DEFAULT_SETTINGS, historyClearedAt: clearedAt + 60 * MINUTE });
+      expect(useChat.getState().settings.historyClearedAt).toBe(clearedAt + 60 * MINUTE);
+    });
+
+    it("stays away when the PC clock is behind Twitch's", async () => {
+      const twitchNow = Date.now() + 60 * MINUTE;
+      receive("live-1", twitchNow, "live, by Twitch's clock");
+      await vi.advanceTimersByTimeAsync(100);
+      putMessage("geckotown", { ...line("geckotown", "filled in a moment ago", "filled-1"), ts: twitchNow + 1_000 });
+      service = [
+        serverLine("live-1", twitchNow, "live, by Twitch's clock"),
+        serverLine("filled-1", twitchNow + 1_000, "filled in a moment ago"),
+        serverLine("new-1", twitchNow + MINUTE, "after the clear"),
+      ];
+      await chat.clearSavedHistory();
+      await restart();
+      expect(shown()).toEqual(["after the clear"]);
+    });
+
+    it("a PC clock that was days ahead doesn't keep new chat out", async () => {
+      const start = Date.now();
+      vi.setSystemTime(start + 72 * 60 * MINUTE);
+      await chat.clearSavedHistory();
+      vi.setSystemTime(start + MINUTE);
+      // The first live line after the clear gives the real time.
+      receive("live-1", start + MINUTE, "live again");
+      service.push(serverLine("live-1", start + MINUTE, "live again"), serverLine("new-1", start + 2 * MINUTE, "said while closed"));
+      await vi.advanceTimersByTimeAsync(100);
+      await chat.flushSavedHistory();
+      await restart();
+      expect(shown()).toEqual(["live again", "said while closed"]);
+    });
   });
 
   it("says so when Clear history fails", async () => {
