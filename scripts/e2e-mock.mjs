@@ -873,27 +873,9 @@ await step("Problems lists a failed emote download", async () => {
   await page.getByRole("menuitem", { name: "Reload emotes" }).click();
 });
 
-await step("scrolling up pauses the feed; the toe-pad button sticks back to live", async () => {
-  const log = page.getByLabel("Chat messages");
-  await mockPost("/__burst?channel=geckotown&n=60");
-  await page.waitForFunction(() => {
-    const el = document.querySelector('[aria-label="Chat messages"]');
-    return el && el.scrollHeight > el.clientHeight + 200;
-  }, null, { timeout: 15_000 });
-  const box = await log.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel(0, -600);
-  // Plain "Back to live chat" on Crested; the gecko-flavoured "Stick to live chat" on other themes.
-  const pill = page.getByRole("button", { name: /(Stick|Back) to live chat/ });
-  await pill.waitFor({ timeout: 5_000 });
-  await page.waitForTimeout(3_000);
-  await shot("05a-paused");
-  await pill.click();
-  await pill.waitFor({ state: "detached", timeout: 3_000 });
-});
-
 /** Turns the wheel until the log pauses (one turn can be lost while older rows get their real height). */
 const scrollUp = async (log) => {
+  // Plain "Back to live chat" on Crested; the gecko-flavoured "Stick to live chat" on other themes.
   const pill = page.getByRole("button", { name: /(Stick|Back) to live chat/ });
   const box = await log.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -904,6 +886,20 @@ const scrollUp = async (log) => {
   await pill.waitFor({ timeout: 1_000 });
   return pill;
 };
+
+await step("scrolling up pauses the feed; the toe-pad button sticks back to live", async () => {
+  const log = page.getByLabel("Chat messages");
+  await mockPost("/__burst?channel=geckotown&n=60");
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[aria-label="Chat messages"]');
+    return el && el.scrollHeight > el.clientHeight + 200;
+  }, null, { timeout: 15_000 });
+  const pill = await scrollUp(log);
+  await page.waitForTimeout(3_000);
+  await shot("05a-paused");
+  await pill.click();
+  await pill.waitFor({ state: "detached", timeout: 3_000 });
+});
 
 await step("sending a message while scrolled up goes back to live; somebody else's line doesn't", async () => {
   const input = await messageBox(page, "geckotown");
