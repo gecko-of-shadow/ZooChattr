@@ -975,6 +975,62 @@ describe("chat controller view and history", () => {
     });
   });
 
+  describe("a warning about saving", () => {
+    const enqueue = (channel: string, text: string) =>
+      (chat as unknown as { enqueue: (message: ChatMessage) => void }).enqueue(line(channel, text));
+    const rounds = (n: number) => vi.advanceTimersByTimeAsync(n * HISTORY_FLUSH_MS);
+    let gone: ReturnType<typeof vi.spyOn>;
+    let warned: ReturnType<typeof vi.spyOn>;
+    let good: ReturnType<typeof vi.spyOn>;
+    /** Set: the next write of geckotown waits for it, and then fails. */
+    let held: Promise<void> | null;
+    let working: boolean;
+
+    beforeEach(async () => {
+      held = null;
+      working = false;
+      vi.spyOn(platform, "appendChatHistory").mockImplementation(async (channel, messages) => {
+        if (channel === "geckotown" && held) {
+          await held;
+          throw new Error("disk full");
+        }
+        if (!working) throw new Error("disk full");
+        return messages.length;
+      });
+      gone = vi.spyOn(toast, "dismiss").mockReturnValue("");
+      warned = vi.spyOn(toast, "warning");
+      good = vi.spyOn(toast, "success");
+      seed({ mode: "grid", focused: "geckotown", gridChannels: ["geckotown", "skinkstation"], channels: ["geckotown", "skinkstation"], remember: true });
+      enqueue("geckotown", "one");
+      enqueue("skinkstation", "two");
+      await rounds(4);
+      expect(warned).toHaveBeenCalledTimes(1);
+    });
+
+    it("goes when a restored backup turns chat history off", async () => {
+      chat.updateSettings({ rememberChatHistory: false }, { keepSavedHistory: true });
+      expect(gone).toHaveBeenCalledTimes(1);
+      expect(good).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["leave its channel", () => chat.removeChannel("geckotown")],
+      ["turn chat history off", () => chat.updateSettings({ rememberChatHistory: false }, { keepSavedHistory: true })],
+    ])("doesn't stay when a write fails just after you %s", async (_, act) => {
+      let fail = () => {};
+      held = new Promise((resolve) => (fail = resolve));
+      await rounds(1);
+      act();
+      fail();
+      await vi.advanceTimersByTimeAsync(0);
+      working = true;
+      await rounds(2);
+      expect(gone).toHaveBeenCalledTimes(1);
+      const { saveFailures } = chat as unknown as { saveFailures: Map<string, number> };
+      expect([...saveFailures]).toEqual([]);
+    });
+  });
+
   describe("a write that takes a while", () => {
     let finishWrite: () => void;
     let log: string[];

@@ -98,6 +98,24 @@ describe("IrcConnection", () => {
     expect(FakeSocket.instances).toHaveLength(2);
   });
 
+  it("leaves no silent socket behind when you press Retry now twice", async () => {
+    const { conn } = setup();
+    conn.start();
+    await vi.advanceTimersByTimeAsync(20_100);
+    expect(conn.status).toBe("reconnecting");
+    conn.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = last();
+    conn.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).not.toBe(first);
+    // Browsers open one socket at a time to a server, so the old one would hold up the new one for minutes.
+    expect(first.readyState).toBe(3);
+    last().open();
+    last().receive(":tmi.twitch.tv 001 gecko :Welcome, GLHF!");
+    expect(conn.status).toBe("connected");
+  });
+
   it("doesn't come back by itself when it's stopped while waiting for the welcome", async () => {
     const { conn } = setup();
     conn.start();

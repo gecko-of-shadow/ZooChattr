@@ -562,15 +562,18 @@ fn bring_on_screen(window: &WebviewWindow) {
 }
 
 /// What to save for a window that is now at `now`. `normal` is its last place while it was neither maximized nor minimized.
+/// It's locked only in here, where the window can't be asked anything: its thread answers, and that thread waits for
+/// this lock when the window closes.
 fn geom_to_save(
     now: storage::WindowGeom,
     minimized: bool,
-    normal: &mut Option<storage::WindowGeom>,
+    normal: &Mutex<Option<storage::WindowGeom>>,
 ) -> Option<storage::WindowGeom> {
     // Minimized, Windows reports a tiny size far away, and never says that it was maximized.
     if minimized {
         return None;
     }
+    let mut normal = normal.lock().unwrap_or_else(|p| p.into_inner());
     if now.maximized {
         let place = normal.clone().unwrap_or_else(|| now.clone());
         return Some(storage::WindowGeom { maximized: true, ..place });
@@ -588,8 +591,7 @@ fn capture_window_geom(window: &WebviewWindow, state: &AppState) -> Option<stora
         height: size.height,
         maximized: window.is_maximized().ok()?,
     };
-    let mut normal = state.normal_geom.lock().unwrap_or_else(|p| p.into_inner());
-    geom_to_save(now, window.is_minimized().ok()?, &mut normal)
+    geom_to_save(now, window.is_minimized().ok()?, &state.normal_geom)
 }
 
 fn persist_window_geom(window: &WebviewWindow, state: &AppState) {
@@ -847,14 +849,14 @@ mod tests {
     #[test]
     fn a_minimized_window_keeps_its_saved_place() {
         let place = |x, width, maximized| storage::WindowGeom { x, y: 60, width, height: 700, maximized };
-        let mut normal = None;
-        assert_eq!(geom_to_save(place(50, 900, false), false, &mut normal), Some(place(50, 900, false)));
+        let normal = Mutex::new(None);
+        assert_eq!(geom_to_save(place(50, 900, false), false, &normal), Some(place(50, 900, false)));
         // Maximized it goes back to the same place.
-        assert_eq!(geom_to_save(place(-8, 1936, true), false, &mut normal), Some(place(50, 900, true)));
+        assert_eq!(geom_to_save(place(-8, 1936, true), false, &normal), Some(place(50, 900, true)));
         // Minimized, Windows calls it neither maximized nor in its place. Nothing is saved, so the lines above stay.
-        assert_eq!(geom_to_save(place(-32000, 160, false), true, &mut normal), None);
-        assert_eq!(normal, Some(place(50, 900, false)));
-        assert_eq!(geom_to_save(place(-8, 1936, true), false, &mut normal), Some(place(50, 900, true)));
+        assert_eq!(geom_to_save(place(-32000, 160, false), true, &normal), None);
+        assert_eq!(*normal.lock().unwrap(), Some(place(50, 900, false)));
+        assert_eq!(geom_to_save(place(-8, 1936, true), false, &normal), Some(place(50, 900, true)));
     }
 
     #[test]

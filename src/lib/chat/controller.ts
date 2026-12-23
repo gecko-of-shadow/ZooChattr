@@ -1667,6 +1667,7 @@ class ChatController {
       this.armHistoryFlush();
     } else if (!after.rememberChatHistory && before.rememberChatHistory) {
       this.stopHistoryFlush();
+      this.forgetSaveFailures();
       if (!keepSavedHistory) void this.forgetAllHistory();
     }
     if (after.autoCheckUpdates !== before.autoCheckUpdates) {
@@ -1757,7 +1758,7 @@ class ChatController {
   }
 
   private forgetShownHistory(): void {
-    for (const channel of [...this.saveFailures.keys()]) this.saveSettled(channel, false);
+    this.forgetSaveFailures();
     this.rememberClear();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();
@@ -2205,9 +2206,10 @@ class ChatController {
       await platform.appendChatHistory(channel, batch);
       for (const message of batch) known.add(message);
     } catch (err) {
+      // Not tried again when you left the channel or turned history off, maybe while this write was running.
+      if (left || !get().channels[channel] || !get().settings.rememberChatHistory) return;
       this.historyUnsaved.add(channel);
-      // The lines of a channel you left aren't tried again.
-      if (!left) this.saveFailed(channel, err);
+      this.saveFailed(channel, err);
       return;
     }
     this.saveSettled(channel, true);
@@ -2225,6 +2227,10 @@ class ChatController {
       duration: Number.POSITIVE_INFINITY,
       closeButton: true,
     });
+  }
+
+  private forgetSaveFailures(): void {
+    for (const channel of [...this.saveFailures.keys()]) this.saveSettled(channel, false);
   }
 
   /** Nothing of this channel waits for a save any more: it was `saved`, or its history is no longer wanted. */
@@ -2274,7 +2280,7 @@ class ChatController {
 
   private async forgetAllHistory(): Promise<void> {
     this.rememberClear();
-    for (const channel of [...this.saveFailures.keys()]) this.saveSettled(channel, false);
+    this.forgetSaveFailures();
     this.stopHistoryFlush();
     this.historyUnsaved.clear();
     this.historyOnDisk.clear();

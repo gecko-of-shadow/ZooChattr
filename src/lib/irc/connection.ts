@@ -170,6 +170,8 @@ export class IrcConnection {
   private async open(reason?: string): Promise<void> {
     const generation = ++this.generation;
     this.clearTimers();
+    // Retry now can come while an attempt is under way. Left open, a silent socket holds up the next one for minutes.
+    this.dropSocket();
     this.setStatus(this.attempt === 0 ? "connecting" : "reconnecting", {
       attempt: this.attempt,
       reason,
@@ -305,20 +307,23 @@ export class IrcConnection {
 
   /** Drops a connection that doesn't answer any more, without waiting for it to close, and tries again. */
   private giveUp(reason: string): void {
-    const ws = this.ws;
     this.generation++;
+    this.clearTimers();
+    this.dropSocket();
+    this.scheduleReconnect(reason);
+  }
+
+  private dropSocket(): void {
+    const ws = this.ws;
     this.ws = null;
     this.joined.clear();
-    this.clearTimers();
-    if (ws) {
-      ws.onclose = null;
-      try {
-        ws.close();
-      } catch {
-        // ignore
-      }
+    if (!ws) return;
+    ws.onclose = null;
+    try {
+      ws.close();
+    } catch {
+      // ignore
     }
-    this.scheduleReconnect(reason);
   }
 
   private scheduleReconnect(reason: string): void {
