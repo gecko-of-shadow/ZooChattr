@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { PawPrint } from "lucide-react";
@@ -54,6 +54,61 @@ interface ChatLogProps {
   /** Accessible name of the scrolling log. */
   label?: string;
   onNameClick?: (login: string) => void;
+}
+
+/**
+ * Keeps a log that follows live chat at its newest line when something other than a new line moves it.
+ *
+ * Outside ChatLog on purpose. These listeners stay for as long as the log is open, and a function made inside ChatLog
+ * holds on to everything ChatLog had at that moment: with chat history on, up to 25,000 lines that nothing else needs.
+ */
+function useStickToBottom(
+  scrollRef: RefObject<HTMLDivElement | null>,
+  contentRef: RefObject<HTMLDivElement | null>,
+  pauseRef: RefObject<Pause | null>,
+): void {
+  // Emotes load after the row renders and grow it, and the box itself gets shorter when a reply bar
+  // opens or the window shrinks; keep pinned to the bottom while live.
+  useEffect(() => {
+    const content = contentRef.current;
+    const box = scrollRef.current;
+    if (!content || !box) return;
+    let frame = 0;
+    const scrollToBottom = () => {
+      box.scrollTop = box.scrollHeight;
+    };
+    const observer = new ResizeObserver(() => {
+      if (pauseRef.current) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!pauseRef.current) scrollToBottom();
+      });
+    });
+    observer.observe(content);
+    observer.observe(box);
+    // Belt and braces for a last line left half below the edge: an emote picture that finished loading, or the
+    // window coming back from behind other windows (Windows stops drawing it there), re-pins while live.
+    const repin = () => {
+      if (pauseRef.current) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!pauseRef.current) scrollToBottom();
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") repin();
+    };
+    content.addEventListener("load", repin, true);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", repin);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      content.removeEventListener("load", repin, true);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", repin);
+    };
+  }, [scrollRef, contentRef, pauseRef]);
 }
 
 export function ChatLog({
@@ -117,11 +172,6 @@ export function ChatLog({
     setPause(null);
   }, [viewKey]);
 
-  const scrollToBottom = useCallback(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, []);
-
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -135,45 +185,7 @@ export function ChatLog({
     }
   }, [visible, pause, prefs.textSize, prefs.emoteSize]);
 
-  // Emotes load after the row renders and grow it, and the box itself gets shorter when a reply bar
-  // opens or the window shrinks; keep pinned to the bottom while live.
-  useEffect(() => {
-    const content = contentRef.current;
-    const box = scrollRef.current;
-    if (!content || !box) return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      if (pauseRef.current) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (!pauseRef.current) scrollToBottom();
-      });
-    });
-    observer.observe(content);
-    observer.observe(box);
-    // Belt and braces for a last line left half below the edge: an emote picture that finished loading, or the
-    // window coming back from behind other windows (Windows stops drawing it there), re-pins while live.
-    const repin = () => {
-      if (pauseRef.current) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (!pauseRef.current) scrollToBottom();
-      });
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") repin();
-    };
-    content.addEventListener("load", repin, true);
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", repin);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      content.removeEventListener("load", repin, true);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", repin);
-    };
-  }, [scrollToBottom]);
+  useStickToBottom(scrollRef, contentRef, pauseRef);
 
   const onScroll = () => {
     const el = scrollRef.current;
