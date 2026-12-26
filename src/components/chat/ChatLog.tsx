@@ -67,7 +67,7 @@ export function ChatLog({
   onNameClick,
 }: ChatLogProps) {
   const prefersDark = usePrefersDark();
-  const prefs: RowPrefs & { textSize: number; emoteSize: number; emotePreview: boolean; zebra: boolean } = useChat(
+  const prefs: RowPrefs & { textSize: number; emoteSize: number; emotePreview: boolean } = useChat(
     useShallow((s) => ({
       skin: resolveSkin(s.settings.skin, s.settings.autoLightSkin, s.settings.autoDarkSkin, prefersDark),
       showTimestamps: s.settings.showTimestamps,
@@ -261,7 +261,6 @@ export function ChatLog({
           ref={contentRef}
           className="chat-log flex min-h-full flex-col justify-end py-2"
           style={{ "--chat-font": `${prefs.textSize}px`, "--emote-scale": prefs.emoteSize } as React.CSSProperties}
-          data-zebra={prefs.zebra}
           role="log"
           aria-live="off"
         >
