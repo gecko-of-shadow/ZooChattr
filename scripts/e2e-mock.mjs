@@ -1174,6 +1174,45 @@ await step("small window: the bottom bar and the picker still fit", async () => 
   await shot("08-small-window");
 });
 
+await step("an open chat lets go of lines that left its buffer", async () => {
+  // With saved chat off a channel keeps its newest 400 lines.
+  const own = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const app = await own.newPage();
+    await app.addInitScript(() =>
+      localStorage.setItem(
+        "zoochattr.settings",
+        JSON.stringify({ channels: ["geckotown"], gridChannels: ["geckotown"], gridSlots: 2, mode: "grid", focused: "geckotown", rememberChatHistory: false }),
+      ),
+    );
+    await app.goto(url);
+    const newest = (n) => app.getByText(`(#${n})`).last().waitFor({ timeout: 10_000 });
+    await app.locator(".chat-row").first().waitFor({ timeout: 10_000 });
+    await mockPost("/__burst?channel=geckotown&n=450");
+    await newest(450);
+    // The chat opens again with a full buffer, and then all of that is replaced by newer lines.
+    await app.getByTestId("view-1").click();
+    await app.getByTestId("single-header").waitFor({ timeout: 3_000 });
+    await app.getByTestId("view-2").click();
+    await app.getByTestId("grid-header-geckotown").waitFor({ timeout: 3_000 });
+    await mockPost("/__burst?channel=geckotown&n=900");
+    await newest(900);
+    await app.waitForTimeout(500);
+    // Collects garbage first, then finds every object that is still in memory.
+    const cdp = await own.newCDPSession(app);
+    const { result: proto } = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" });
+    const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
+    const { result } = await cdp.send("Runtime.callFunctionOn", {
+      objectId: objects.objectId,
+      functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'twitchEmotes') && Object.hasOwn(o, 'badges')).length; }",
+      returnByValue: true,
+    });
+    if (result.value < 400 || result.value > 600) throw new Error(`${result.value} lines in memory for a buffer of 400`);
+  } finally {
+    await own.close();
+  }
+});
+
 await step("no uncaught errors", async () => {
   if (pageErrors.length) throw new Error(pageErrors.join(" | "));
 });

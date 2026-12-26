@@ -12,6 +12,8 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 
 - Spell check uses Windows' own spell checker, offline. ZooChattr only asks it to check and suggest: it never adds words to the Windows dictionary and never corrects anything by itself.
 - Spell check leaves more chat words alone: words that three or more chatters used in the last 48 hours, emotes and chatters of all your channels, channel names, stretched words (noooo) and names in lowercase (chinese). "dont" is still underlined, with "don't" first.
+- Busy chats use less processor time, and scrolling up in one is smoother. A new line no longer makes the browser check every other line in the chat.
+- Chat kept in memory takes much less room. Each line used to hold on to everything Twitch sent along with it.
 
 ### Fixed
 
