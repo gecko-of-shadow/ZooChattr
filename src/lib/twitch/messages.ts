@@ -1,5 +1,6 @@
 import { sentTime } from "@/lib/chat/messageTime";
 import { channelFromParam, type IrcMessage } from "@/lib/irc/parser";
+import { ownText, sharedBy, sharedText } from "./compact";
 import type { Badge, ChatMessage, RoomState, TwitchEmoteRange, UserState } from "./types";
 
 let localCounter = 0;
@@ -41,6 +42,28 @@ export function parseBadges(badgesTag: string | undefined, infoTag?: string): Ba
     badges.push({ setId, version: part.slice(slash + 1), info: info.get(setId) });
   }
   return badges;
+}
+
+const NO_EMOTES: TwitchEmoteRange[] = [];
+/** Badges and badge-info, with a line break between them (neither tag can hold one). */
+const badgesOf = sharedBy((tags) => {
+  const [badges, info] = tags.split("\n");
+  return parseBadges(badges, info);
+});
+
+/** What both kinds of chat line take from their tags, holding on to nothing else of the line. */
+function chatterFields(tags: IrcMessage["tags"], login: string) {
+  const emotes = parseEmotesTag(tags.emotes);
+  for (const range of emotes) range.id = sharedText(range.id);
+  return {
+    ts: sentTime(tags["tmi-sent-ts"]),
+    login: sharedText(login),
+    userId: tags["user-id"] === undefined ? undefined : sharedText(tags["user-id"]),
+    displayName: sharedText(tags["display-name"] || login),
+    color: tags.color ? sharedText(tags.color) : undefined,
+    badges: badgesOf(`${tags.badges ?? ""}\n${tags["badge-info"] ?? ""}`),
+    twitchEmotes: emotes.length ? emotes : NO_EMOTES,
+  };
 }
 
 const ACTION_PREFIX = "\u0001ACTION ";
@@ -113,24 +136,18 @@ export function privmsgToChat(message: IrcMessage, selfLogin?: string): ChatMess
   const replyLogin = tags["reply-parent-user-login"];
 
   return {
-    id: tags.id || localId("msg"),
-    channel: channelFromParam(message.params[0]),
+    id: tags.id ? ownText(tags.id) : localId("msg"),
+    channel: sharedText(channelFromParam(message.params[0])),
     kind: action ? "action" : "chat",
-    ts: sentTime(tags["tmi-sent-ts"]),
-    login,
-    userId: tags["user-id"],
-    displayName: tags["display-name"] || login,
-    color: tags.color || undefined,
-    badges: parseBadges(tags.badges, tags["badge-info"]),
-    text,
-    twitchEmotes: parseEmotesTag(tags.emotes),
+    ...chatterFields(tags, login),
+    text: ownText(text),
     firstMsg: tags["first-msg"] === "1",
     highlighted: tags["msg-id"] === "highlighted-message",
     reply: replyLogin
       ? {
-          login: replyLogin,
-          displayName: tags["reply-parent-display-name"] || replyLogin,
-          text: tags["reply-parent-msg-body"] ?? "",
+          login: sharedText(replyLogin),
+          displayName: sharedText(tags["reply-parent-display-name"] || replyLogin),
+          text: ownText(tags["reply-parent-msg-body"] ?? ""),
         }
       : undefined,
     self,
@@ -145,18 +162,12 @@ export function usernoticeToChat(message: IrcMessage, selfLogin?: string): ChatM
   const text = message.params[1] ?? "";
   const self = !!selfLogin && login === selfLogin;
   return {
-    id: tags.id || localId("event"),
-    channel: channelFromParam(message.params[0]),
+    id: tags.id ? ownText(tags.id) : localId("event"),
+    channel: sharedText(channelFromParam(message.params[0])),
     kind: "event",
-    ts: sentTime(tags["tmi-sent-ts"]),
-    login,
-    userId: tags["user-id"],
-    displayName: tags["display-name"] || login,
-    color: tags.color || undefined,
-    badges: parseBadges(tags.badges, tags["badge-info"]),
-    text,
-    twitchEmotes: parseEmotesTag(tags.emotes),
-    systemText: tags["system-msg"] || describeUsernotice(tags["msg-id"]),
+    ...chatterFields(tags, login),
+    text: ownText(text),
+    systemText: tags["system-msg"] ? ownText(tags["system-msg"]) : describeUsernotice(tags["msg-id"]),
     self,
     mention: !self && mentionsUser(text, selfLogin),
   };

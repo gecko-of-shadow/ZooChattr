@@ -1,4 +1,5 @@
-import type { ChatMessage, MessageKind, NoticeTone } from "@/lib/twitch/types";
+import { sharedBy, sharedText } from "@/lib/twitch/compact";
+import type { Badge, ChatMessage, MessageKind, NoticeTone, TwitchEmoteRange } from "@/lib/twitch/types";
 import { isUsableTime } from "./messageTime";
 
 /** Keep messages from the last two days. */
@@ -62,6 +63,17 @@ function cleanString(value: unknown, max = 2_000): string | undefined {
   return value.slice(0, max);
 }
 
+/** Like cleanString, for text most lines of a chat have in common: one copy in memory for all of them. */
+function cleanShared(value: unknown): string | undefined {
+  const text = cleanString(value, 64);
+  return text === undefined ? undefined : sharedText(text);
+}
+
+const badgesFrom = sharedBy((json) => JSON.parse(json) as Badge[]);
+const sharedBadges = (badges: Badge[]) => badgesFrom(JSON.stringify(badges));
+const NO_BADGES: Badge[] = [];
+const NO_EMOTES: TwitchEmoteRange[] = [];
+
 function trimByAgeAndCap(messages: ChatMessage[], now = Date.now()): ChatMessage[] {
   const cutoff = now - HISTORY_TTL_MS;
   const fresh = messages.filter((m) => m.ts >= cutoff);
@@ -77,7 +89,7 @@ export function sanitizeHistory(raw: unknown, now = Date.now()): ChatMessage[] {
     if (!entry || typeof entry !== "object") continue;
     const m = entry as Record<string, unknown>;
     const id = cleanString(m.id, 128);
-    const channel = cleanString(m.channel, 64);
+    const channel = cleanShared(m.channel);
     const text = cleanString(m.text, 2_000);
     const kind = KINDS.includes(m.kind as MessageKind) ? (m.kind as MessageKind) : null;
     // Skipped, not given today's date: nothing rewrites the file, so that line would come back at the bottom at every start.
@@ -92,18 +104,18 @@ export function sanitizeHistory(raw: unknown, now = Date.now()): ChatMessage[] {
       channel,
       kind,
       ts,
-      badges: Array.isArray(m.badges)
-        ? m.badges
+      badges: Array.isArray(m.badges) && m.badges.length
+        ? sharedBadges(m.badges
             .filter((b): b is { setId: string; version: string; info?: string } => !!b && typeof b === "object")
             .map((b) => ({
               setId: String((b as { setId?: unknown }).setId ?? "").slice(0, 64),
               version: String((b as { version?: unknown }).version ?? "").slice(0, 64),
               info: cleanString((b as { info?: unknown }).info, 64),
             }))
-            .filter((b) => b.setId && b.version)
-        : [],
+            .filter((b) => b.setId && b.version))
+        : NO_BADGES,
       text,
-      twitchEmotes: Array.isArray(m.twitchEmotes)
+      twitchEmotes: Array.isArray(m.twitchEmotes) && m.twitchEmotes.length
         ? m.twitchEmotes
             .filter((e): e is { id: string; start: number; end: number } => !!e && typeof e === "object")
             .map((e) => ({
@@ -112,11 +124,11 @@ export function sanitizeHistory(raw: unknown, now = Date.now()): ChatMessage[] {
               end: Number((e as { end?: unknown }).end) || 0,
             }))
             .filter((e) => e.id && e.end >= e.start)
-        : [],
-      login: cleanString(m.login, 64),
-      userId: cleanString(m.userId, 64),
-      displayName: cleanString(m.displayName, 64),
-      color: cleanString(m.color, 32),
+        : NO_EMOTES,
+      login: cleanShared(m.login),
+      userId: cleanShared(m.userId),
+      displayName: cleanShared(m.displayName),
+      color: cleanShared(m.color),
       firstMsg: m.firstMsg === true ? true : undefined,
       highlighted: m.highlighted === true ? true : undefined,
       systemText: cleanString(m.systemText, 500),
