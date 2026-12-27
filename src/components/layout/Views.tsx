@@ -315,7 +315,10 @@ function EmptyPaneBody({ pane, testId, hint, place }: { pane: PaneTarget; testId
       data-bare
     >
       {open ? (
-        <ChannelPicker pane={pane} label="Pick a channel for this empty pane" />
+        // Not over the line below: the views and the gear would cover its last row.
+        <div className="relative min-h-0 flex-1">
+          <ChannelPicker pane={pane} label="Pick a channel for this empty pane" />
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto p-4 text-center">
           {/* The theme's animal stays on empty screens (still, no animation: a 9-pane view can have many). */}
@@ -618,16 +621,18 @@ export function GridView() {
     const el = scrollRef.current;
     if (!el) return;
     let frame = 0;
+    const read = () => {
+      const width = el.clientWidth;
+      // The real height, not clientHeight: that one is rounded, and half a pixel too much gave the grid a scrollbar.
+      const height = el.getBoundingClientRect().height;
+      setArea((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
     const measure = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const width = el.clientWidth;
-        // The real height, not clientHeight: that one is rounded, and half a pixel too much gave the grid a scrollbar.
-        const height = el.getBoundingClientRect().height;
-        setArea((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-      });
+      frame = requestAnimationFrame(read);
     };
-    measure();
+    // The first time at once, or the first frame shows chats of another height.
+    read();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => {

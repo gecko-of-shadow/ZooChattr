@@ -656,11 +656,16 @@
 [data-held] > .zc-window-strip {
   transition: none;
 }
+/* Over Settings or a channel picker it stays low and clear: their way back and search box are right under it. */
+[data-low] > .zc-window-strip {
+  height: 0.75rem;
+  opacity: 0;
+}
 /* Nor does it come up under a press that started somewhere else, like selecting chat text up to the top. */
 :root:active .zc-window-strip:not(:active) {
   pointer-events: none;
 }
-.zc-window-strip:is(:hover, :active, [data-held] > *) + .zc-window-tab {
+:not([data-low]) > .zc-window-strip:is(:hover, :active, [data-held] > *) + .zc-window-tab {
   border-left-color: transparent;
   border-radius: 0;
 }
@@ -701,8 +706,10 @@
   border-color: transparent;
   border-radius: 0;
 }
+/* Exactly as high as the line: a border more made the page a pixel higher than the window. */
 .zc-line-end [role="radiogroup"] {
   margin-top: 1px;
+  border-block-width: 0;
 }
 .zc-line-end [role="radio"] {
   height: calc(2rem - 1px);
@@ -942,8 +949,8 @@
 .zc-line[data-single-header]:has(.zc-line-box[data-writing]) > .zc-title :is(.zc-name, .zc-status:not(.zc-not-joined)) {
   display: none;
 }
-/* A reply, or an error, is a second line above the box: the chat above gives it the room. */
-.zc-line:has(.zc-line-box:not(.zc-line-box-wide) :is(.zc-reply, [role="alert"])) {
+/* An error, or one chat's reply, stands above the text in the box: the chat above gives it the room. */
+.zc-line:is([data-single-header]:has(.zc-reply), :has(.zc-line-box:not(.zc-line-box-wide) [role="alert"])) {
   height: auto;
   min-height: 2rem;
   align-items: flex-end;
@@ -960,6 +967,21 @@
 }
 .zc-line-box .zc-reply {
   margin-bottom: 0.125rem;
+}
+/* In a grid a reply is a second line above its own chat's line and as wide as that chat, whether the box is open or not.
+   So the text keeps the whole box, and the chat above gives up that line only once. */
+.zc-pane-grid .zc-line:has(.zc-reply) {
+  position: relative;
+  height: 3.5rem;
+  padding-top: 1.5rem;
+}
+.zc-pane-grid .zc-line-box .zc-reply {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1.5rem;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 /* While you write in a grid, the box lies over its whole line, and over the line beside it when that is short. */
@@ -980,24 +1002,12 @@
   display: inline-flex;
   visibility: hidden;
 }
-/* There is no second line for a reply over two chats: whom you answer goes beside the text. */
-.zc-line-box-wide .zc-composer-inner > div:has(> .zc-reply) {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-.zc-line-box-wide .zc-reply {
-  flex: none;
-  max-width: 11rem;
-  margin: 0 0 0 0.375rem;
-}
-/* The arrow says "Replying to" there, so that the name fits. */
-.zc-line-box-wide .zc-reply-words {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+/* The reply stays over its own chat only: MovingBox.tsx says where that is. */
+.zc-pane-grid .zc-line-box-wide .zc-reply {
+  inset: auto var(--own-right) 100% var(--own-left);
+  border: solid var(--zc-accent-2);
+  border-width: 1px 0 0 1px;
+  background: var(--zc-surface);
 }
 
 /* On its way out a toast slides over the top row, where the window's buttons are: it doesn't take their clicks. */

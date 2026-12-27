@@ -18,7 +18,7 @@ export function beginChannelDrag(event: ReactPointerEvent | ReactMouseEvent, log
   const target = event.target;
   if (target instanceof Element) {
     if (target.closest("button")) return;
-    if (target.closest("input, textarea, [role='menu'], [data-no-drag]")) return;
+    if (target.closest("input, textarea, [role='menu'], [data-no-drag]") && !target.closest("[data-drag]")) return;
   }
   dragActive = true;
   const startX = event.clientX;

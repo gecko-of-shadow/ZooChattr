@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { onMaximizeButton, placeMaximizeButton, watchWindow, windowAction } from "@/lib/platform";
 import { useChat } from "@/store/chat";
+import { useUi } from "@/store/ui";
 import { useOneLine } from "./OneLine";
 
 /** Height of the strip at the top of the window that moves it: the chat headers' own height. */
@@ -144,6 +145,8 @@ export function WindowFrame() {
     };
   }, []);
 
+  // Settings and the channel picker have buttons right under the edge.
+  const low = useUi((s) => s.settingsOpen || s.pickerPane !== null);
   const shown = !onDemand || near || held > 0;
   useEffect(() => {
     since.current = shown ? performance.now() : Infinity;
@@ -169,6 +172,7 @@ export function WindowFrame() {
       data-window-frame
       data-shown={shown || undefined}
       data-held={held > 0 || undefined}
+      data-low={low || undefined}
       onPointerEnter={() => point("page", true)}
       onPointerLeave={(event) => {
         point("page", false);

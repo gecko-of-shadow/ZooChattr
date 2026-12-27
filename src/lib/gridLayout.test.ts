@@ -43,6 +43,11 @@ describe("layoutViewGrid", () => {
     expect(mid.rows).toBe(3);
   });
 
+  it("leaves room for the line that says there are fewer columns, so the first chat ends in view", () => {
+    expect(layoutViewGrid(3, 500, 600)).toMatchObject({ columns: 2, cellHeight: 568 });
+    expect(layoutViewGrid(3, 1600, 600)).toMatchObject({ columns: 3, cellHeight: 600 });
+  });
+
   it("never squeezes a pane below the minimum height", () => {
     expect(layoutViewGrid(9, 1600, 200).cellHeight).toBe(VIEW_MIN_HEIGHT);
   });

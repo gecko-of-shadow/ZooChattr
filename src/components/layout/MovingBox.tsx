@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Composer } from "@/components/chat/Composer";
+import { ANCHOR_MOVED } from "@/components/chat/useAnchorAbove";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { chat } from "@/lib/chat/controller";
@@ -10,6 +11,7 @@ import { useWindowSize } from "@/lib/useWindowSize";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { useUi } from "@/store/ui";
+import { beginChannelDrag } from "./gridDrag";
 import { ChannelAvatar } from "./ChannelAvatar";
 
 /**
@@ -51,11 +53,25 @@ boxHome?.addEventListener("mousedown", (event) => {
   if (event.target instanceof Element && !event.target.closest("[data-composer], [data-testid='channel-switch-unlock']")) event.preventDefault();
 });
 
-/** A box shorter than this (px) leaves too little room for the text beside the chat's name and rules: it takes the line beside it too. */
-const SHORT_LINE = 440;
+/** Less room than this for the text (in its own letter size, about 40 letters): the box takes the line beside it too. */
+const SHORT_TEXT = 18;
 
 /** Sent to the box when it has a new place: the parts of the page don't change over in a fixed order. */
 const MOVED = "zc-box-moved";
+
+/** Scrolls a long text back to the caret. The browser forgets that place when the box moves or gets narrower. */
+function showCaret() {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLInputElement) || !boxHome?.contains(input)) return;
+  const style = getComputedStyle(input);
+  const pen = document.createElement("canvas").getContext("2d");
+  if (!pen) return;
+  pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const caret = pen.measureText(input.value.slice(0, input.selectionEnd ?? 0)).width;
+  const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  if (caret < input.scrollLeft || caret > input.scrollLeft + room) input.scrollLeft = caret - room / 2;
+}
+if (boxHome) new ResizeObserver(showCaret).observe(boxHome);
 
 /** Who had the keyboard when the box left its place: an element loses it by being moved. */
 let holder: { element: HTMLElement; start: number | null; end: number | null } | null = null;
@@ -73,6 +89,7 @@ export function MessageBoxPlace({ bar = false }: { bar?: boolean }) {
       holder = null;
       element.focus({ preventScroll: true });
       if (element instanceof HTMLInputElement) element.setSelectionRange(start, end);
+      showCaret();
     }
     return () => {
       const element = document.activeElement;
@@ -92,9 +109,10 @@ function useWriting(state: string): boolean {
   useLayoutEffect(() => {
     if (!boxHome) return;
     let timer = 0;
-    const look = () => {
-      // Not while the button is down: the text would move away from the pointer in the middle of a click.
-      if (boxHome.matches(":active")) {
+    const look = (arrived = false) => {
+      // Not while a button is down: the text would move away from the pointer in the middle of a click. But a box that
+      // comes to another chat closes at once: open, it would lie over the button you're pressing there.
+      if (!arrived && document.documentElement.matches(":active")) {
         timer = window.setTimeout(look, 30);
         return;
       }
@@ -110,11 +128,19 @@ function useWriting(state: string): boolean {
       // Clicking a name in chat takes the caret away and gives it back: the box doesn't blink for that.
       timer = window.setTimeout(look, boxHome.contains(document.activeElement) ? 0 : 250);
     };
-    look();
+    // The smiley of a closed box: the box opens with the same click. A moment later, the menu would jump with it.
+    const onClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest("[data-testid='emote-picker-button']")) return;
+      setWriting(true);
+      later();
+    };
+    look(true);
+    boxHome.addEventListener("click", onClick, true);
     document.addEventListener("focusin", later);
     document.addEventListener("focusout", later);
     return () => {
       window.clearTimeout(timer);
+      boxHome.removeEventListener("click", onClick, true);
       document.removeEventListener("focusin", later);
       document.removeEventListener("focusout", later);
     };
@@ -146,13 +172,15 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
 
   useLayoutEffect(() => {
     if (!boxHome || !wide) return;
-    let pane: Element | null = null;
+    let watched: (Element | null)[] = [];
     const place = () => {
-      const now = boxHome.parentElement?.closest("[data-pane-index]") ?? null;
-      if (now !== pane) {
-        pane = now;
+      const pane = boxHome.parentElement?.closest("[data-pane-index]") ?? null;
+      const input = boxHome.querySelector<HTMLElement>("[data-composer]");
+      // The input too: a rule like slow mode can come while you write, and takes room from the text.
+      if (pane !== watched[0] || input !== watched[1]) {
+        watched = [pane, input];
         watch.disconnect();
-        if (pane) watch.observe(pane);
+        for (const element of watched) if (element) watch.observe(element);
       }
       boxHome.classList.toggle("zc-line-box-wide", pane !== null);
       if (!pane) return;
@@ -173,7 +201,12 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
         });
       };
       lie(0);
-      if (boxHome.offsetWidth < SHORT_LINE) lie(rect.width);
+      if (!input || input.offsetWidth < SHORT_TEXT * parseFloat(getComputedStyle(input).fontSize)) lie(rect.width);
+      // Where its own chat is above it: a reply lies there, and not over the chat beside it.
+      const box = boxHome.getBoundingClientRect();
+      boxHome.style.setProperty("--own-left", `${rect.left - box.left}px`);
+      boxHome.style.setProperty("--own-right", `${box.right - rect.right}px`);
+      window.dispatchEvent(new Event(ANCHOR_MOVED));
     };
     const watch = new ResizeObserver(place);
     place();
@@ -207,8 +240,11 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
     <>
       {wide ? (
         <span
-          className="flex shrink-0 cursor-default items-center gap-2 pl-2.5 text-[13px] font-semibold"
-          title={`#${name}. Double-click to open alone. Right-click: more.`}
+          className="flex h-full shrink-0 cursor-grab items-center gap-2 pl-2.5 text-[13px] font-semibold active:cursor-grabbing"
+          title={`#${name}. Drag to swap chats. Double-click to open alone. Right-click: more.`}
+          data-drag
+          onPointerDown={(event) => beginChannelDrag(event, channel, "box")}
+          onMouseDown={(event) => beginChannelDrag(event, channel, "box")}
           onDoubleClick={() => {
             if (opened < first.at) chat.focus(channel);
           }}

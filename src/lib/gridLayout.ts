@@ -64,6 +64,9 @@ export interface ViewGridLayout {
   cellHeight: number;
 }
 
+/** The line above the chats that says the window has fewer columns than the view (px). */
+const NOTE_HEIGHT = 32;
+
 /**
  * Lay out a fixed view in the grid area. Panes fill the area exactly; a window too narrow for the view's columns
  * keeps every pane but uses fewer columns and scrolls, and a too-short one scrolls at {@link VIEW_MIN_HEIGHT}.
@@ -73,6 +76,6 @@ export function layoutViewGrid(view: ViewSize, areaWidth: number, areaHeight: nu
   const fit = Math.max(1, Math.floor(areaWidth / VIEW_MIN_WIDTH));
   const columns = Math.min(fixed.columns, fit);
   const rows = Math.ceil(view / columns);
-  const fill = Math.floor(areaHeight / fixed.rows);
+  const fill = Math.floor((areaHeight - (columns < fixed.columns ? NOTE_HEIGHT : 0)) / fixed.rows);
   return { columns, rows, cellHeight: Math.max(VIEW_MIN_HEIGHT, fill) };
 }

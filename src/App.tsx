@@ -100,6 +100,11 @@ export default function App() {
     void chat.boot();
   }, []);
 
+  // A chat you left has to be confirmed again, also when there was no message box meanwhile (logged out, Read only).
+  useEffect(() => {
+    if (useUi.getState().sendAckChannel !== composerChannel) useUi.setState({ sendAckChannel: null });
+  }, [composerChannel]);
+
   // A pane's channel picker belongs to the view it was opened in.
   useEffect(() => closePicker(false), [mode, gridSlots]);
 

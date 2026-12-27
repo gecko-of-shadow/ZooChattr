@@ -47,7 +47,9 @@ export function MentionsElsewhere() {
     <Button
       variant="ghost"
       className="zc-mentions w-12 px-0"
-      onClick={() => {
+      onClick={(event) => {
+        // The second click of a double-click: the count can already be another chat's.
+        if (event.detail > 1) return;
         // An open channel picker would cover the chat.
         closePicker(false);
         chat.focus(away.top);

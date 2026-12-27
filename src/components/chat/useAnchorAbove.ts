@@ -1,5 +1,8 @@
 import { useLayoutEffect, useState, type DependencyList, type RefObject } from "react";
 
+/** Sent to the window when the anchor got another place without another size, like a chat that swaps with an equally wide one. */
+export const ANCHOR_MOVED = "zc-anchor-moved";
+
 /** What stays free above the strip, up to the top of the window: the window's own buttons are there. */
 const TOP = 42;
 
@@ -38,10 +41,12 @@ export function useAnchorAbove(
     observer.observe(el);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
+    window.addEventListener(ANCHOR_MOVED, place);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
+      window.removeEventListener(ANCHOR_MOVED, place);
     };
   }, [anchorRef, ...deps]);
 

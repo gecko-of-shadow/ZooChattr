@@ -47,6 +47,8 @@ export function ViewSwitch({ testIds = true, label = "View: how many chats" }: {
           tabIndex={current === view ? 0 : -1}
           data-testid={testIds ? `view-${view}` : undefined}
           onClick={(event) => {
+            // The second click of a double-click: in the view the first one picked, another number can be there.
+            if (event.detail > 1) return;
             chat.setView(view);
             // In a chat's line the numbers fold up to one when the pointer leaves, or do so in the view you just picked.
             // The keyboard's place would keep them open after a mouse click.

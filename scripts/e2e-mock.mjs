@@ -159,6 +159,8 @@ const mockPost = (p) => fetch(`${mock}${p}`, { method: "POST" });
 const rowsWith = (text) => page.locator(".chat-row", { hasText: text });
 /** The text on one line, however the page breaks it up. */
 const words = (text) => text.trim().replace(/\s+/g, " ");
+/** Makes a chat in the grid the one you write in, by keyboard. */
+const goTo = async (name) => page.keyboard.press(`Control+${(await paneOf(name)) + 1}`);
 /** Confirm-before-typing hides the box until this click. No-op when that setting is off. */
 const messageBox = async (scope, channel) => {
   const root = scope ?? page;
@@ -1114,6 +1116,13 @@ await step("narrow chats: the view switch shows only its current number until yo
   await six.waitFor({ timeout: 2_000 });
   await three.blur();
   await six.waitFor({ state: "hidden", timeout: 2_000 });
+  // A double-click on a number is one click: in the view it opens, another number can be under the pointer.
+  for (const n of [1, 3, 2, 3]) {
+    await left.getByRole("radiogroup").hover();
+    await left.getByTestId(`view-${n}`).dblclick();
+    await page.mouse.move(640, 300);
+    if ((await left.getByTestId(`view-${n}`).getAttribute("aria-checked")) !== "true") throw new Error(`a double-click on ${n} opened another view`);
+  }
 });
 
 await step("narrow chats: while you write, the message box also takes the line of the chat beside it", async () => {
@@ -1140,6 +1149,108 @@ await step("narrow chats: while you write, the message box also takes the line o
   await input.fill("");
 });
 
+await step("narrow chats: a reply is a line of its own over its chat, and leaves your text its room", async () => {
+  const pane = page.locator('[data-grid-channel="lizardlounge"]');
+  const input = await messageBox(page, "lizardlounge");
+  await input.focus();
+  await page.locator(".zc-line-box-wide").waitFor({ timeout: 2_000 });
+  const room = (await input.boundingBox()).width;
+  await mockPost("/__say?channel=lizardlounge&who=3&text=" + encodeURIComponent("who wants to answer this"));
+  const row = pane.locator(".chat-row", { hasText: "who wants to answer this" }).last();
+  await row.waitFor({ timeout: 5_000 });
+  await row.hover();
+  await row.getByTitle("Reply", { exact: true }).click();
+  const reply = page.getByTestId("reply-banner");
+  await reply.waitFor({ timeout: 2_000 });
+  await page.keyboard.type("me");
+  if (Math.abs((await input.boundingBox()).width - room) > 1) throw new Error(`room for the text: ${room}px, with a reply ${(await input.boundingBox()).width}px`);
+  await shot("05j-reply-line");
+  const look = async () => {
+    const [chat, line, message] = [await pane.boundingBox(), await reply.boundingBox(), await row.boundingBox()];
+    if (line.x < chat.x - 1 || line.x + line.width > chat.x + chat.width + 1) throw new Error("the reply lies over the chat beside it");
+    if (line.width < chat.width - 3) throw new Error(`the reply is ${line.width}px wide in a ${chat.width}px chat`);
+    if (message.y + message.height > line.y + 1) throw new Error("the reply covers the newest message");
+    return Math.round((await page.getByTestId("grid-log-lizardlounge").boundingBox()).height);
+  };
+  const open = await look();
+  await input.blur();
+  await page.locator(".zc-line-box-wide").waitFor({ state: "detached", timeout: 2_000 });
+  if ((await look()) !== open) throw new Error("the chat moves when the box closes");
+  await page.getByLabel("Cancel reply").click();
+  await reply.waitFor({ state: "detached", timeout: 2_000 });
+  await input.fill("");
+});
+
+await step("a long text: the caret stays in view when the box gets another place", async () => {
+  await view(3);
+  const input = await messageBox(page, "lizardlounge");
+  await input.fill("a long story about a gecko that sits on a warm rock and looks at the penguins ".repeat(4).trim());
+  await input.press("End");
+  // The end of the text is where the caret is.
+  const hidden = () => input.evaluate((el) => Math.round(el.scrollWidth - el.clientWidth - el.scrollLeft));
+  for (const keys of ["Control+g", "Control+g", "Alt+Shift+ArrowRight", "Alt+Shift+ArrowLeft"]) {
+    await page.keyboard.press(keys);
+    await page.waitForTimeout(300);
+    if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error(`${keys}: the caret isn't in the box`);
+    if ((await hidden()) > 40) throw new Error(`${keys}: the caret is ${await hidden()}px outside the box`);
+  }
+  await input.fill("");
+  await input.blur();
+});
+
+await step("the chat you write in can be dragged by its name, and keeps your text and the caret", async () => {
+  // Off the view switch: open, it lies over the name.
+  await page.mouse.move(640, 300);
+  const input = await messageBox(page, "lizardlounge");
+  await input.focus();
+  await input.fill("half a thought");
+  const name = page.locator(".zc-line-box-wide [data-drag]");
+  await name.waitFor({ timeout: 2_000 });
+  const from = await paneOf("lizardlounge");
+  const to = from === 0 ? 1 : 0;
+  const [start, end] = [await name.boundingBox(), await page.locator(`[data-pane-index="${to}"]`).boundingBox()];
+  await page.mouse.move(start.x + 20, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  if ((await paneOf("lizardlounge")) !== to) throw new Error("the chats didn't swap");
+  if ((await input.inputValue()) !== "half a thought") throw new Error(`the text became "${await input.inputValue()}"`);
+  if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error("the caret left the box");
+  await input.fill("");
+  await input.blur();
+});
+
+await step("Ctrl+number with Settings open: Settings goes away when it covers that chat's message box", async () => {
+  await view(4);
+  await openSettings();
+  // The top right chat: Settings lies over the right side.
+  await page.keyboard.press("Control+2");
+  await page.getByTestId("settings-panel").waitFor({ state: "detached", timeout: 2_000 });
+  if (!(await page.evaluate(() => document.activeElement.closest(".zc-line-box") !== null))) throw new Error("the message box doesn't have the keyboard");
+  await page.evaluate(() => document.activeElement.blur());
+  await view(3);
+  await page.mouse.move(640, 300);
+});
+
+await step("right after writing in one chat, the first press on another chat's − works; its picker ends above the views", async () => {
+  await goTo("lizardlounge");
+  await (await messageBox(page, "lizardlounge")).focus();
+  await page.waitForTimeout(400);
+  const index = (await paneOf("lizardlounge")) === 0 ? 1 : 0;
+  const name = await page.locator(`[data-pane-index="${index}"]`).getAttribute("data-grid-channel");
+  await page.evaluate(() => document.activeElement.blur());
+  // As long as a hand presses.
+  await page.getByTestId(`pane-clear-${index}`).click({ delay: 90 });
+  await page.getByTestId(`pane-empty-${index}`).waitFor({ timeout: 2_000 });
+  await openPickerIn(index);
+  const picker = await page.getByTestId("channel-picker").boundingBox();
+  const views = await page.getByTestId("bottom-bar-left").boundingBox();
+  if (picker.y + picker.height > views.y + 1) throw new Error(`the picker ends at ${picker.y + picker.height}, the views start at ${views.y}`);
+  await page.getByTestId(`picker-row-${name}`).click();
+  await page.getByTestId("channel-picker").waitFor({ state: "detached", timeout: 3_000 });
+});
+
 await step("the Tab key gets to every chat's message box, and each chat's name shows once", async () => {
   // The box only comes into a chat's line with the keyboard, so it waits there after that chat's own buttons.
   for (const login of ["geckotown", "lizardlounge"]) {
@@ -1157,11 +1268,13 @@ await step("the Tab key gets to every chat's message box, and each chat's name s
   for (const [n, width] of [[3, 1200], [2, 1000], [2, 1900], [1, 800], [1, 1200]]) {
     await page.setViewportSize({ ...size, width });
     await view(n);
+    // Off the view switch: open, it lies over the first chat's box.
+    await page.mouse.move(640, 300);
     await canChat();
     const unlock = page.getByTestId("channel-switch-unlock");
     if (await unlock.count()) await unlock.click();
     await page.evaluate(() => document.activeElement?.blur());
-    await page.waitForTimeout(400);
+    await page.locator(".zc-line-box:not([data-writing])").waitFor({ timeout: 5_000 });
     const seen = await page.evaluate(() => {
       const box = document.querySelector("[data-composer]");
       const beside = box.closest(".zc-line").querySelector(".zc-name").getClientRects().length > 0;
@@ -1174,15 +1287,23 @@ await step("the Tab key gets to every chat's message box, and each chat's name s
 });
 
 await step("a name clicked in another chat goes into that chat's message box, with the caret", async () => {
-  await mockPost("/__say?channel=geckotown&who=3&text=" + encodeURIComponent("that is my name"));
-  const row = page.locator('[data-grid-channel="geckotown"] .chat-row', { hasText: "that is my name" }).last();
-  await row.waitFor({ timeout: 5_000 });
-  const who = row.getByTitle(/^Mention @/);
-  const name = (await who.getAttribute("title")).replace("Mention ", "");
-  // As long as a hand presses: a chat that moves under the pointer in that time loses the click.
-  await who.click({ delay: 90 });
   const input = page.getByLabel("Message #geckotown");
-  await input.waitFor({ timeout: 2_000 });
+  let name = "";
+  for (let tries = 1; ; tries++) {
+    await goTo("lizardlounge");
+    const said = `that is my name ${tries}`;
+    await mockPost("/__say?channel=geckotown&who=3&text=" + encodeURIComponent(said));
+    const row = page.locator('[data-grid-channel="geckotown"] .chat-row', { hasText: said }).last();
+    await row.waitFor({ timeout: 5_000 });
+    const who = row.getByTitle(/^Mention @/);
+    name = (await who.getAttribute("title")).replace("Mention ", "");
+    // As long as a hand presses: a chat that moves under the pointer in that time loses the click.
+    await who.click({ delay: 90 });
+    const there = await input.waitFor({ timeout: 2_000 }).then(() => true, () => false);
+    if (there) break;
+    // Somebody can say something in just that moment, but not three times.
+    if (tries === 3) throw new Error("three clicks on a name didn't open that chat's message box");
+  }
   await page.waitForTimeout(200);
   if ((await input.inputValue()) !== `${name} `) throw new Error(`the box says "${await input.inputValue()}", not "${name} "`);
   if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error("the caret isn't in the box");
@@ -1319,6 +1440,21 @@ await step("read only hides the message box (Ctrl+Shift+R and Settings)", async 
   await closeSettings();
   await boxShown().waitFor({ timeout: 5_000 });
   await shot("07-read-only-off");
+
+  // Going to another chat and back while the box is hidden: the chat has to be confirmed again.
+  await view(2);
+  for (const name of ["geckotown", "lizardlounge"]) await showInGrid(name);
+  await goTo("geckotown");
+  await messageBox(page, "geckotown");
+  await page.locator('[data-composer="geckotown"]').waitFor({ timeout: 2_000 });
+  await page.keyboard.press("Control+Shift+R");
+  await page.locator("[data-composer]").waitFor({ state: "detached", timeout: 3_000 });
+  await goTo("lizardlounge");
+  await page.keyboard.press("Control+Shift+R");
+  await page.getByRole("button", { name: /chat in #lizardlounge/i }).waitFor({ timeout: 3_000 });
+  await goTo("geckotown");
+  await page.getByRole("button", { name: /chat in #geckotown/i }).waitFor({ timeout: 3_000 });
+  await openAlone("geckotown");
 });
 
 await step("log out falls back to anonymous reading", async () => {

@@ -8,7 +8,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 
 - Much more room for chat. The Windows title bar, the bar at the bottom and the gaps around the chats are gone. The chats get about 10 to 40 % more room: the larger your Windows text, the more.
 - One line at the bottom holds everything else. Each chat's name is under its chat, the message box is beside the name of the chat you're in, the view switch is at the left end and the gear with the connection dot at the right end. In narrow chats the view switch shows only the current number: point at it for the others.
-- While you write, the message box takes the whole line of its chat, and in narrow chats the line beside it too. The chats don't move when it opens or closes; only a reply adds a line. In narrow chats the emote button shows while you're in the box and Send once there's text. Send leaves the caret in the box.
+- While you write, the message box takes the whole line of its chat, and in narrow chats the line beside it too. The chats don't move when it opens or closes; only a reply adds a line, over its own chat. In narrow chats the emote button shows while you're in the box and Send once there's text. Send leaves the caret in the box.
 - The window's title bar comes up when you point at the top edge: drag there to move the window, double-click to maximize it, or use its buttons.
 - Small windows keep the names on top, now beside the window's buttons, and the bar at the bottom. There the free part of the top chats' names moves the window, and the top right chat's − and ⋯ come up when you point at its picture or the start of its name.
 - Drag a chat's picture to swap two chats, and double-click it to open that chat alone.
@@ -25,6 +25,10 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - Dragging a chat to another place no longer selects chat text.
 - The emote menu fits in a small window: its search box no longer sticks out at the top.
 - The chosen number of the view switch shows when the keyboard is on it.
+- When you leave a chat and come back while the message box is hidden (Read only or Ctrl+Shift+H), the chat asks for "chat in #channel" again. It used to stay open for typing.
+- Enter held down on "chat in #channel" no longer sends the text that was waiting there.
+- The red line under a misspelled word no longer disappears with very large chat text.
+- In a narrow window with fewer columns, the first chats no longer end below the window's edge.
 
 ## [0.7.15] - 2026-12-27
 

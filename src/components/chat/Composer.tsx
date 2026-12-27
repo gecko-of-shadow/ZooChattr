@@ -384,10 +384,6 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
       setText(draft);
       setCaretAt(draft.length);
       lastFix.current = null;
-      // Focused view: switching the single composer to another channel clears ack.
-      if (useUi.getState().sendAckChannel !== channel) {
-        useUi.setState({ sendAckChannel: null });
-      }
     }
     setError(null);
     setCompletion(null);
@@ -533,6 +529,11 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter still held down from "chat in #x" doesn't send the draft that was waiting there.
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (showSpellBar && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       const slot = /^(?:Digit|Numpad)([1-3])$/.exec(event.code)?.[1] ?? (/^[1-3]$/.test(event.key) ? event.key : null);
       const fix = slot ? showSpellBar.fixes[Number(slot) - 1] : undefined;
@@ -668,8 +669,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
             >
               <CornerDownRight className="size-3.5 shrink-0" />
               <span className="min-w-0 flex-1 truncate">
-                <span className="zc-reply-words">Replying to </span>
-                <span className="font-medium text-foreground">@{replyTo.displayName}</span>
+                Replying to <span className="font-medium text-foreground">@{replyTo.displayName}</span>
                 {replyTo.text ? `: ${replyTo.text}` : ""}
               </span>
               <button
