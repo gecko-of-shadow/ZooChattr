@@ -1198,6 +1198,12 @@ await step("an open chat lets go of lines that left its buffer", async () => {
     await mockPost("/__burst?channel=geckotown&n=900");
     await newest(900);
     await app.waitForTimeout(500);
+    // React holds on to the previous screen until the next change. When all 900 lines came in one go, that is the whole
+    // old buffer, so one more line has to follow before counting.
+    const lastLine = await app.locator(".chat-row").last().textContent();
+    await mockPost("/__burst?channel=geckotown&n=1");
+    await app.waitForFunction((before) => [...document.querySelectorAll(".chat-row")].at(-1)?.textContent !== before, lastLine, { timeout: 10_000 });
+    await app.waitForTimeout(500);
     // Collects garbage first, then finds every object that is still in memory.
     const cdp = await own.newCDPSession(app);
     const { result: proto } = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" });
