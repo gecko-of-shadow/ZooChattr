@@ -4,7 +4,7 @@
 
 A portable Windows 11 desktop app for reading several Twitch chats at once, old-school multi-channel IRC style, with a gecko soul. Log in with Twitch to chat back. Twitch, 7TV, BetterTTV and FrankerFaceZ emotes render inline.
 
-Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it talks to Twitch chat over the official IRC WebSocket, pulls emotes from the public emote APIs, and fills in missed chat from the public [recent-messages](https://recent-messages.robotty.de/) service (you can switch that off). Current version: **0.7.14**.
+Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it talks to Twitch chat over the official IRC WebSocket, pulls emotes from the public emote APIs, and fills in missed chat from the public [recent-messages](https://recent-messages.robotty.de/) service (you can switch that off). Current version: **0.7.15**.
 
 ## Features
 
