@@ -1272,15 +1272,19 @@ await step("the Tab key gets to every chat's message box, and each chat's name s
     await page.mouse.move(640, 300);
     await canChat();
     const unlock = page.getByTestId("channel-switch-unlock");
-    if (await unlock.count()) await unlock.click();
+    if (await unlock.count()) {
+      await unlock.click();
+      // The caret comes a moment later. Taken away too early, it would open the box again.
+      await page.waitForFunction(() => document.activeElement?.matches("[data-composer]"), null, { timeout: 3_000 });
+    }
     await page.evaluate(() => document.activeElement?.blur());
     await page.locator(".zc-line-box:not([data-writing])").waitFor({ timeout: 5_000 });
     const seen = await page.evaluate(() => {
       const box = document.querySelector("[data-composer]");
       const beside = box.closest(".zc-line").querySelector(".zc-name").getClientRects().length > 0;
-      return { beside, inside: box.placeholder.toLowerCase() === `#${box.dataset.composer}` };
+      return { beside, inside: box.placeholder.toLowerCase() === `#${box.dataset.composer}`, says: box.placeholder };
     });
-    if (seen.beside === seen.inside) throw new Error(`${n} chats, ${width}px: the name shows ${seen.beside ? "twice" : "nowhere"}`);
+    if (seen.beside === seen.inside) throw new Error(`${n} chats, ${width}px: the name shows ${seen.beside ? "twice" : "nowhere"}, the box says "${seen.says}"`);
   }
   await page.setViewportSize(size);
   await view(3);
