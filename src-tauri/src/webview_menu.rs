@@ -2,14 +2,19 @@
 //! device code and never asks for a password, but Edge still adds "Import passwords"
 //! (unlocalized name `importPasswords`). Strip that, and the other browser commands,
 //! and leave text editing.
+//!
+//! It also puts its own error page in the window when the page's process dies: bring ours back.
+
+use std::time::{Duration, Instant};
 
 use tauri::webview::PlatformWebview;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
-    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU, ICoreWebView2ContextMenuItem,
+    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2, ICoreWebView2ContextMenuItem,
     ICoreWebView2ContextMenuItemCollection, ICoreWebView2Settings4, ICoreWebView2_11,
 };
-use webview2_com::ContextMenuRequestedEventHandler;
+use webview2_com::{ContextMenuRequestedEventHandler, ProcessFailedEventHandler};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::{Interface, PWSTR};
 
@@ -24,6 +29,9 @@ pub fn tame_webview_menu(window: &tauri::WebviewWindow) {
 fn install(webview: &PlatformWebview) -> windows::core::Result<()> {
     unsafe {
         let core = webview.controller().CoreWebView2()?;
+        if let Err(err) = reload_dead_page(&core) {
+            eprintln!("ZooChattr: a crashed page will not come back by itself: {err}");
+        }
         if let Ok(settings) = core.Settings() {
             if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
                 let _ = settings.SetIsPasswordAutosaveEnabled(false);
@@ -43,6 +51,27 @@ fn install(webview: &PlatformWebview) -> windows::core::Result<()> {
         core.add_ContextMenuRequested(&handler, &mut token)?;
         Ok(())
     }
+}
+
+/// The page draws the main window's title bar, so on Edge's error page there is nothing to move or close the window with.
+fn reload_dead_page(core: &ICoreWebView2) -> windows::core::Result<()> {
+    let mut last: Option<Instant> = None;
+    let handler = ProcessFailedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(core), Some(args)) = (sender, args) else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        unsafe { args.ProcessFailedKind(&mut kind) }?;
+        if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            return Ok(());
+        }
+        // One that dies again straight away would go round in circles. The error page has a Refresh button.
+        let soon = last.is_some_and(|before| before.elapsed() < Duration::from_secs(10));
+        last = Some(Instant::now());
+        if soon { Ok(()) } else { unsafe { core.Reload() } }
+    }));
+    let mut token = 0i64;
+    unsafe { core.add_ProcessFailed(&handler, &mut token) }
 }
 
 fn strip_menu(items: &ICoreWebView2ContextMenuItemCollection) {

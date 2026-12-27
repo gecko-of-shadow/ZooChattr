@@ -37,7 +37,11 @@ export function ChannelMenuPopup({
 }) {
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Positioner className="isolate z-50 outline-none">
+      <ContextMenuPrimitive.Positioner
+        className="isolate z-50 outline-none"
+        // The window's own buttons lie over the top: the menu starts below them.
+        collisionPadding={{ top: 36, left: 5, right: 5, bottom: 5 }}
+      >
         <ContextMenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           data-testid="channel-menu"

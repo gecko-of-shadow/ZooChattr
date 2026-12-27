@@ -7,13 +7,9 @@ import { useAnchorAbove } from "./useAnchorAbove";
 interface MirrorStyle {
   font: string;
   letterSpacing: string;
-  paddingTop: string;
   paddingRight: string;
-  paddingBottom: string;
   paddingLeft: string;
-  borderTopWidth: string;
   borderRightWidth: string;
-  borderBottomWidth: string;
   borderLeftWidth: string;
   scrollLeft: number;
 }
@@ -38,13 +34,9 @@ export function SpellMirror({
       setBox({
         font: cs.font,
         letterSpacing: cs.letterSpacing,
-        paddingTop: cs.paddingTop,
         paddingRight: cs.paddingRight,
-        paddingBottom: cs.paddingBottom,
         paddingLeft: cs.paddingLeft,
-        borderTopWidth: cs.borderTopWidth,
         borderRightWidth: cs.borderRightWidth,
-        borderBottomWidth: cs.borderBottomWidth,
         borderLeftWidth: cs.borderLeftWidth,
         scrollLeft: el.scrollLeft,
       });
@@ -71,20 +63,16 @@ export function SpellMirror({
   if (cursor < text.length) parts.push({ key: "tail", text: text.slice(cursor), miss: false });
 
   return (
-    <div data-testid="spell-underlines" aria-hidden className="pointer-events-none absolute inset-0 z-[1] overflow-hidden">
+    // In the middle, as the browser puts the text in the box: large letters are higher than the box allows from its top.
+    <div data-testid="spell-underlines" aria-hidden className="pointer-events-none absolute inset-0 z-[1] flex items-center overflow-hidden">
       <div
         className="whitespace-pre text-transparent"
         style={{
           font: box.font,
           letterSpacing: box.letterSpacing,
-          paddingTop: box.paddingTop,
           paddingRight: box.paddingRight,
-          paddingBottom: box.paddingBottom,
           paddingLeft: box.paddingLeft,
-          borderTopWidth: box.borderTopWidth,
-          borderRightWidth: box.borderRightWidth,
-          borderBottomWidth: box.borderBottomWidth,
-          borderLeftWidth: box.borderLeftWidth,
+          borderWidth: `0 ${box.borderRightWidth} 0 ${box.borderLeftWidth}`,
           borderStyle: "solid",
           borderColor: "transparent",
           transform: `translateX(-${box.scrollLeft}px)`,

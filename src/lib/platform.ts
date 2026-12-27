@@ -307,3 +307,57 @@ export async function spellSuggest(language: string, word: string): Promise<stri
   if (!isTauri) throw new Error("The Windows spell checker needs the desktop app");
   return invoke<string[]>("spell_suggest", { language, word });
 }
+
+type WindowAction = "minimize" | "toggleMaximize" | "close" | "startDragging";
+
+/** ZooChattr draws its own title bar: what its buttons and an empty part of its top row do. */
+export async function windowAction(action: WindowAction): Promise<void> {
+  if (!isTauri) {
+    // A browser tab has no such window. The browser test listens for this instead.
+    window.dispatchEvent(new CustomEvent("zoochattr:window", { detail: action }));
+    return;
+  }
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow()[action]();
+}
+
+/** Calls back with whether the window is maximized and in front, now and whenever that changes. Returns a stop function. */
+export async function watchWindow(tell: (state: { maximized: boolean; focused: boolean }) => void): Promise<() => void> {
+  if (!isTauri) return () => undefined;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const win = getCurrentWindow();
+  // Not win.isFocused(): that asks about the outer window, while the page inside it has the focus, so it says no.
+  const state = { maximized: await win.isMaximized(), focused: document.hasFocus() };
+  const set = (part: Partial<typeof state>) => {
+    if (Object.entries(part).every(([key, value]) => state[key as keyof typeof state] === value)) return;
+    Object.assign(state, part);
+    tell({ ...state });
+  };
+  tell({ ...state });
+  const stops = await Promise.all([
+    win.onResized(() => void win.isMaximized().then((maximized) => set({ maximized }))),
+    win.onFocusChanged(({ payload }) => set({ focused: payload })),
+  ]);
+  return () => stops.forEach((stop) => stop());
+}
+
+let placed = Promise.resolve();
+
+/**
+ * Where the page draws the window's maximize button (null: it doesn't). Windows opens its snap menu there and does the
+ * click, so the mouse no longer reaches the page's own button: `onMaximizeButton` says how it should look.
+ */
+export function placeMaximizeButton(box: DOMRect | null): void {
+  if (!isTauri) return;
+  const real = (px: number) => Math.round(px * window.devicePixelRatio);
+  const place = box && { left: real(box.left), top: real(box.top), width: real(box.width), height: real(box.height) };
+  // One after the other: two calls sent together can arrive the other way round.
+  placed = placed.then(() => invoke<void>("maximize_button", { place })).catch(() => undefined);
+}
+
+/** Calls back while the pointer is over the maximize button or presses it. Returns a stop function. */
+export async function onMaximizeButton(tell: (look: { over: boolean; pressed: boolean }) => void): Promise<() => void> {
+  if (!isTauri) return () => undefined;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ over: boolean; pressed: boolean }>("maximize-button", ({ payload }) => tell(payload));
+}

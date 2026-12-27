@@ -564,7 +564,7 @@ impl WindowGeom {
     }
 
     /// The same window in the middle of the primary monitor, no larger than that monitor's work area, when too little
-    /// of its title bar is on any monitor to grab it (its monitor was unplugged). `None`: leave the window alone.
+    /// of its top edge is on any monitor to grab it (its monitor was unplugged). `None`: leave the window alone.
     pub fn brought_on_screen(&self, screens: &[Screen], primary: Screen) -> Option<WindowGeom> {
         let known = !screens.is_empty() && primary.width > 0 && primary.height > 0;
         if !known || screens.iter().any(|screen| screen.can_grab(self)) {
@@ -592,24 +592,27 @@ pub struct Screen {
     pub scale: f64,
 }
 
-/// The part of a title bar the mouse can drag, in pixels at 100 % scaling: right of the icon, left of the three buttons
-/// and below the edge that resizes. `GRAB` is how much of it has to show, both ways.
+/// Where the mouse can take the window, in pixels at 100 % scaling: away from its left end and its three buttons, below
+/// the edge that resizes, and in the few pixels at the top where the title bar comes up for the pointer (.zc-window-strip
+/// in index.css).
+/// `GRAB` is how much of that has to show, across and down.
 const DRAG_LEFT: f64 = 28.0;
 const BUTTONS: f64 = 146.0;
-const DRAG_TOP: f64 = 9.0;
-const DRAG_BOTTOM: f64 = 31.0;
-const GRAB: f64 = 8.0;
+const DRAG_TOP: f64 = 5.0;
+const DRAG_BOTTOM: f64 = 13.0;
+const GRAB_ACROSS: f64 = 8.0;
+const GRAB_DOWN: f64 = 4.0;
 
 impl Screen {
     fn can_grab(&self, window: &WindowGeom) -> bool {
-        let shows = |from: f64, to: f64, start: i32, size: u32| {
+        let shows = |from: f64, to: f64, start: i32, size: u32, grab: f64| {
             let start = f64::from(start);
-            to.min(start + f64::from(size)) - from.max(start) >= GRAB * self.scale
+            to.min(start + f64::from(size)) - from.max(start) >= grab * self.scale
         };
         let (left, top) = (f64::from(window.x), f64::from(window.y));
         let right = left + f64::from(window.width);
-        shows(left + DRAG_LEFT * self.scale, right - BUTTONS * self.scale, self.x, self.width)
-            && shows(top + DRAG_TOP * self.scale, top + DRAG_BOTTOM * self.scale, self.y, self.height)
+        shows(left + DRAG_LEFT * self.scale, right - BUTTONS * self.scale, self.x, self.width, GRAB_ACROSS)
+            && shows(top + DRAG_TOP * self.scale, top + DRAG_BOTTOM * self.scale, self.y, self.height, GRAB_DOWN)
     }
 }
 
@@ -936,10 +939,11 @@ mod tests {
         }
         for (window, why) in [
             (window_at(3835, 100, 1200, 800), "a sliver at the right edge"),
-            (window_at(3805, 100, 1200, 800), "only its icon at the right edge"),
+            (window_at(3805, 100, 1200, 800), "only its left end at the right edge"),
             (window_at(-1080, 100, 1200, 800), "only its buttons at the left edge"),
             (window_at(200, 1032, 1200, 800), "the title bar is under the taskbar"),
             (window_at(200, -40, 1200, 800), "the title bar is above the top edge"),
+            (window_at(200, -12, 1200, 800), "the pointer can't reach the part where the title bar comes up"),
         ] {
             assert!(window.brought_on_screen(&[primary, second], primary).is_some(), "{why}");
         }
@@ -950,8 +954,9 @@ mod tests {
         // 4K at 200 %: everything in the window is twice as many pixels, the title bar too.
         let sharp = screen_at(0, 0, 3840, 2160, 2.0);
         let plain = screen_at(3840, 0, 1920, 1080, 1.0);
-        assert_eq!(window_at(400, -44, 2400, 1600).brought_on_screen(&[sharp, plain], sharp), None);
-        // 60 px at its right edge are more than the icon at 100 %, but not at 200 %.
+        assert_eq!(window_at(400, -16, 2400, 1600).brought_on_screen(&[sharp, plain], sharp), None);
+        assert!(window_at(4000, -16, 1200, 800).brought_on_screen(&[sharp, plain], sharp).is_some());
+        // 60 px at its right edge are more than its left end at 100 %, but not at 200 %.
         assert_eq!(window_at(5700, 300, 1200, 800).brought_on_screen(&[sharp, plain], sharp), None);
         assert_eq!(window_at(3780, 300, 2400, 1600).brought_on_screen(&[sharp], sharp), Some(window_at(720, 232, 2400, 1600)));
         // From the plain monitor, unplugged: it comes to the sharp one with the size it had.

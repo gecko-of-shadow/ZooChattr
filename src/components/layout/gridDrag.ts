@@ -2,12 +2,12 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { chat } from "@/lib/chat/controller";
 import { useUi } from "@/store/ui";
 
-function elementAt(x: number, y: number): Element | null {
-  return document.elementFromPoint(x, y);
-}
+/** These lie over a chat all the time: a drop on them means that chat. A drop on Settings or a dialog means none. */
+const OVER_A_CHAT = ".zc-window-buttons, .zc-line-end";
 
 function slotAt(x: number, y: number): string | null {
-  return elementAt(x, y)?.closest("[data-grid-channel]")?.getAttribute("data-grid-channel") ?? null;
+  const top = document.elementsFromPoint(x, y).find((element) => !element.closest(OVER_A_CHAT));
+  return top?.closest("[data-grid-channel]")?.getAttribute("data-grid-channel") ?? null;
 }
 
 let dragActive = false;
@@ -18,7 +18,7 @@ export function beginChannelDrag(event: ReactPointerEvent | ReactMouseEvent, log
   const target = event.target;
   if (target instanceof Element) {
     if (target.closest("button")) return;
-    if (target.closest("input, textarea, [role='menu'], [data-no-drag]")) return;
+    if (target.closest("input, textarea, [role='menu'], [data-no-drag]") && !target.closest("[data-drag]")) return;
   }
   dragActive = true;
   const startX = event.clientX;

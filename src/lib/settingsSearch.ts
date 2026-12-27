@@ -220,7 +220,7 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
       {
         id: "tts-on",
         label: "Read chat aloud",
-        hint: "TTS. Then click the speaker on a chat's header to read that chat. Only new messages are read.",
+        hint: "TTS. Then click the speaker beside a chat's name to read that chat. Only new messages are read.",
       },
       {
         id: "tts-limit",
@@ -269,7 +269,7 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchSection[] = [
       {
         id: "shortcuts",
         label: "Keyboard shortcuts",
-        hint: "Ctrl+G grid and single. Ctrl+K switch channel. The ⋯ on a pane picks or adds a channel. Menu key or Shift+F10 in the channel picker. Ctrl+1 to 9. Ctrl+Tab. Alt+Shift+Arrow. Esc. Ctrl+Shift+R read only. Ctrl+Shift+H hide the bottom bar. Ctrl+Enter saves a word list.",
+        hint: "Ctrl+G grid and single. Ctrl+K switch channel. The ⋯ beside a chat's name picks or adds a channel. Menu key or Shift+F10 in the channel picker. Ctrl+1 to 9. Ctrl+Tab. Alt+Shift+Arrow. Esc. Ctrl+Shift+R read only. Ctrl+Shift+H hide the message box, views and gear. Ctrl+Enter saves a word list. Drag the window's top edge to move the window.",
       },
     ],
   },

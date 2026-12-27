@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { CircleAlert, Clock, CornerDownRight, Lock, SendHorizontal, Smile, Users, X } from "lucide-react";
+import { CircleAlert, CornerDownRight, MessageSquare, SendHorizontal, X } from "lucide-react";
 import { Mascot } from "@/components/mascots/Mascot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { completionInsert, tabMatches, type TabMatch } from "@/lib/chat/activeUsers";
 import { reduceComposerKey } from "@/lib/chat/composerKeys";
 import { chat } from "@/lib/chat/controller";
+import { roomRules } from "@/lib/chat/roomRules";
 import { findEmotes, wordAt } from "@/lib/emotes/search";
 import { chatWords } from "@/lib/spell/chatWords";
 import { loadSpellEngine, suggestFixes, type SpellLanguageId } from "@/lib/spell/engine";
@@ -33,6 +34,7 @@ import { useChat } from "@/store/chat";
 import { isFeatureOn } from "@/store/settings";
 import { ackSendChannel, clearReplyTarget, useUi } from "@/store/ui";
 import { EmotePicker, rememberEmoteUse } from "./EmotePicker";
+import { RoomRules } from "./RoomRules";
 import { SpellBar, SpellMenu, SpellMirror } from "./SpellOverlay";
 import { useAnchorAbove } from "./useAnchorAbove";
 import { useEmoteIndex } from "./useEmoteIndex";
@@ -63,32 +65,6 @@ function CompletionEmoteThumb({ emote, still }: { emote: Emote; still: boolean }
       className="max-h-7 max-w-9 object-contain"
       onError={onError}
     />
-  );
-}
-
-function RoomChips({ channel }: { channel: string }) {
-  const room = useChat((s) => s.channels[channel]?.roomState);
-  if (!room) return null;
-  const chips: { icon: typeof Clock; label: string }[] = [];
-  if (room.emoteOnly) chips.push({ icon: Smile, label: "Emote-only" });
-  if (room.subsOnly) chips.push({ icon: Lock, label: "Subscribers only" });
-  if (room.followersOnly !== undefined && room.followersOnly >= 0) {
-    chips.push({ icon: Users, label: room.followersOnly === 0 ? "Followers only" : `Followers (${room.followersOnly}m+)` });
-  }
-  if (room.slow) chips.push({ icon: Clock, label: `Slow mode ${room.slow}s` });
-  if (!chips.length) return null;
-  return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5 pr-(--count-room)">
-      {chips.map(({ icon: Icon, label }) => (
-        <span
-          key={label}
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-muted-foreground"
-        >
-          <Icon className="size-3" />
-          {label}
-        </span>
-      ))}
-    </div>
   );
 }
 
@@ -175,8 +151,8 @@ function CompletionBar({
       data-testid="tab-complete"
       role="listbox"
       aria-label="Suggestions"
-      className="zoo-scroll fixed z-50 flex max-h-56 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1"
-      style={{ left: box.left, width: box.width, bottom: box.bottom }}
+      className="zoo-scroll fixed z-50 flex flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1"
+      style={{ left: box.left, width: box.width, bottom: box.bottom, maxHeight: `min(14rem, ${box.room}px)` }}
     >
       {completion.matches.map((match, i) => {
         const active = i === completion.index;
@@ -219,10 +195,12 @@ function CompletionBar({
 const sharedDrafts = new Map<string, string>();
 const sharedHistories = new Map<string, string[]>();
 
-/** Message input for one channel. `compact` is the slim version used inside grid boxes. */
-export function Composer({ channel, compact = false }: { channel: string | null; compact?: boolean }) {
+/** Message input for one channel. `compact` is the slim version used inside grid boxes; `hint` replaces "Send to #name". */
+export function Composer({ channel, compact = false, hint }: { channel: string | null; compact?: boolean; hint?: string }) {
   const auth = useChat((s) => s.auth);
   const writeStatus = useChat((s) => s.write?.status);
+  const room = useChat((s) => (channel ? s.channels[channel]?.roomState : undefined));
+  const rules = roomRules(room);
   const theme = useTheme();
   const tabComplete = useChat((s) => isFeatureOn(s.settings, channel, "tabComplete"));
   const emotePicker = useChat((s) => isFeatureOn(s.settings, channel, "emotePicker"));
@@ -362,6 +340,16 @@ export function Composer({ channel, compact = false }: { channel: string | null;
   const showSpellBar =
     spellBar && barTarget && spellBar.span.start === barTarget.start && spellBar.span.word === barTarget.word ? spellBar : null;
 
+  /** Puts the caret in the box. One that was still locked ("chat in #x") only gets its input with the next render. */
+  const focusWhenOpen = () => {
+    if (inputRef.current) return inputRef.current.focus();
+    setTimeout(() => {
+      const el = inputRef.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    }, 0);
+  };
+
   useEffect(() => {
     if (!insert || !channel || insert.channel !== channel) return;
     if (appliedInsert.current === insert.nonce) return;
@@ -374,12 +362,12 @@ export function Composer({ channel, compact = false }: { channel: string | null;
     });
     // Clicking a name chooses this channel, same as confirming the switch.
     ackSendChannel(channel);
-    inputRef.current?.focus();
+    focusWhenOpen();
   }, [insert, channel]);
 
   useEffect(() => {
     if (!replyTo) return;
-    inputRef.current?.focus();
+    focusWhenOpen();
   }, [replyTo?.nonce]);
 
   useEffect(() => {
@@ -396,10 +384,6 @@ export function Composer({ channel, compact = false }: { channel: string | null;
       setText(draft);
       setCaretAt(draft.length);
       lastFix.current = null;
-      // Focused view: switching the single composer to another channel clears ack.
-      if (useUi.getState().sendAckChannel !== channel) {
-        useUi.setState({ sendAckChannel: null });
-      }
     }
     setError(null);
     setCompletion(null);
@@ -545,6 +529,11 @@ export function Composer({ channel, compact = false }: { channel: string | null;
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter still held down from "chat in #x" doesn't send the draft that was waiting there.
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (showSpellBar && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       const slot = /^(?:Digit|Numpad)([1-3])$/.exec(event.code)?.[1] ?? (/^[1-3]$/.test(event.key) ? event.key : null);
       const fix = slot ? showSpellBar.fixes[Number(slot) - 1] : undefined;
@@ -634,8 +623,7 @@ export function Composer({ channel, compact = false }: { channel: string | null;
 
   return (
     <div className="min-w-0 flex-1" data-testid="composer">
-      {/* Middle of the bottom bar: fills the space between the view switch and the gear. */}
-      <div className="w-full" data-testid="composer-inner">
+      <div className="zc-composer-inner w-full" data-testid="composer-inner">
       {error ? (
         <div role="alert" className={cn("flex items-start gap-1.5 pr-(--count-room) text-danger-text", compact ? "mb-1 text-[11px]" : "mb-2 text-xs")}>
           <CircleAlert className="mt-px size-3.5 shrink-0" />
@@ -643,24 +631,30 @@ export function Composer({ channel, compact = false }: { channel: string | null;
         </div>
       ) : null}
       {locked ? (
-        <div
-          className={cn("flex flex-col", compact ? "gap-0" : "gap-1.5")}
-          data-testid="channel-switch-ack"
-        >
+        <div className="flex items-center" data-testid="channel-switch-ack">
           {/* No line of text above the button (the owner's choice): the sentence is its tooltip and spoken description. */}
           <Button
             type="button"
             size={compact ? "sm" : "default"}
-            className={cn("h-8 w-full shrink-0", compact && "text-[13px]")}
+            className={cn("zc-unlock h-8 w-full min-w-0 flex-1", compact && "text-[13px]")}
             data-testid="channel-switch-unlock"
-            title="You switched channels. Confirm before sending."
+            // A narrow line has no room for the rules on the button.
+            title={["You switched channels. Confirm before sending.", ...rules.map((rule) => rule.label)].join("\n")}
             aria-description="You switched channels. Confirm before sending."
             onClick={() => {
               ackSendChannel(channel);
               setTimeout(() => inputRef.current?.focus(), 0);
             }}
           >
-            chat in #{channel}
+            {/* The label stays in the middle; the rules keep the right end, so the button is as wide in every channel. */}
+            <span className="grid w-full min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2">
+              <span />
+              <span className="truncate">
+                <MessageSquare aria-hidden className="zc-chat-icon mr-1.5 mb-0.5 size-3.5 align-middle" />
+                <span className="zc-chat-in">chat in </span>#{channel}
+              </span>
+              <span className="flex justify-end">{compact ? null : <RoomRules rules={rules} onButton />}</span>
+            </span>
           </Button>
         </div>
       ) : (
@@ -668,7 +662,7 @@ export function Composer({ channel, compact = false }: { channel: string | null;
           {replyTo ? (
             <div
               className={cn(
-                "flex items-center gap-1.5 rounded-lg bg-muted px-2 py-1 text-muted-foreground",
+                "zc-reply flex items-center gap-1.5 rounded-lg bg-muted px-2 py-1 text-muted-foreground",
                 compact ? "mb-1 text-[11px]" : "mb-1.5 text-xs",
               )}
               data-testid="reply-banner"
@@ -778,7 +772,7 @@ export function Composer({ channel, compact = false }: { channel: string | null;
                 setSpellArmed(true);
                 setFocused(true);
               }}
-              placeholder={`${theme.sendVerb} to #${channel}`}
+              placeholder={!connected ? "Connecting your account to Twitch chat…" : (hint ?? `${theme.sendVerb} to #${channel}`)}
               title={`${theme.sendVerb} to #${channel} as ${auth.login}`}
               aria-label={`Message #${channel}`}
               data-composer={channel}
@@ -808,11 +802,14 @@ export function Composer({ channel, compact = false }: { channel: string | null;
               </span>
             ) : null}
           </div>
+          {compact ? null : <RoomRules rules={rules} />}
           {emotePicker ? (
             <EmotePicker channel={channel} emotes={emotes} index={index} onPick={insertEmote} returnFocus={inputRef} compact={compact} />
           ) : null}
           <Button
             type="submit"
+            // The caret stays in the text, so you can write on.
+            onMouseDown={(event) => event.preventDefault()}
             size={compact ? "icon-sm" : "default"}
             className={cn(!compact && "h-8 gap-1.5 px-4 font-semibold")}
             disabled={!text.trim() || !connected}
@@ -825,10 +822,6 @@ export function Composer({ channel, compact = false }: { channel: string | null;
         </form>
         </div>
       )}
-      {compact ? null : <RoomChips channel={channel} />}
-      {!compact && !connected && !locked ? (
-        <p className="mt-1.5 text-[11px] text-muted-foreground">Connecting your account to Twitch chat…</p>
-      ) : null}
       </div>
     </div>
   );

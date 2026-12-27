@@ -47,8 +47,22 @@ async function step(name, fn) {
   }
 }
 const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
-/** View switch (bottom left): 1 = single, 2/3/4/6/9 = grid. */
-const view = (n) => page.getByTestId(`view-${n}`).click();
+/** View switch (bottom left): 1 = single, 2/3/4/6/9 = grid. In narrow chats it only shows the current number until you point at it. */
+const view = async (n) => {
+  const button = page.getByTestId(`view-${n}`);
+  if (!(await button.isVisible())) await page.getByTestId("bottom-bar-left").getByRole("radiogroup").hover();
+  await button.click();
+};
+/** Collects what the window is told to do: a browser tab has no window to move or close. Again after a reload. */
+const watchWindow = () =>
+  page.evaluate(() => {
+    if (!window.__window) addEventListener("zoochattr:window", (event) => window.__window.push(event.detail));
+    window.__window = [];
+  });
+/** What the window was told to do since the last time. */
+const windowTold = () => page.evaluate(() => window.__window.splice(0).join());
+/** Whether the names are under the chats, with the message box among them (else headers on top and a bottom bar: a small window). */
+const namesBelow = () => page.evaluate(() => document.documentElement.dataset.line !== undefined);
 const inSingle = async () => (await page.getByTestId("view-1").getAttribute("aria-checked")) === "true";
 /** The grid pane (0-based) showing a channel, or null. */
 const paneOf = async (name) => {
@@ -68,6 +82,12 @@ const openPickerIn = async (pane) => {
   for (const id of ids) {
     const button = page.getByTestId(id);
     if (await button.count()) {
+      const header = page.locator(".zc-head", { has: button });
+      if (!(await namesBelow()) && (await header.count())) {
+        // Beside the window's own buttons a chat's "−" and "⋯" only open while you point at its name.
+        await header.getByRole("heading").hover();
+        await page.waitForTimeout(300);
+      }
       await button.click();
       break;
     }
@@ -137,6 +157,10 @@ const canChat = () =>
   page.locator("[data-composer], [data-testid='channel-switch-unlock']").first().waitFor({ timeout: 15_000 });
 const mockPost = (p) => fetch(`${mock}${p}`, { method: "POST" });
 const rowsWith = (text) => page.locator(".chat-row", { hasText: text });
+/** The text on one line, however the page breaks it up. */
+const words = (text) => text.trim().replace(/\s+/g, " ");
+/** Makes a chat in the grid the one you write in, by keyboard. */
+const goTo = async (name) => page.keyboard.press(`Control+${(await paneOf(name)) + 1}`);
 /** Confirm-before-typing hides the box until this click. No-op when that setting is off. */
 const messageBox = async (scope, channel) => {
   const root = scope ?? page;
@@ -237,7 +261,7 @@ await step("returning to a channel marks where you left off", async () => {
 });
 
 await step("device-code login", async () => {
-  await page.getByRole("button", { name: "Log in with Twitch" }).first().click();
+  await page.getByTestId("login-prompt").click();
   await page.getByRole("button", { name: "Get a login code" }).click();
   await page.getByText("GECKO123").waitFor({ timeout: 5_000 });
   await shot("04-login-code");
@@ -266,14 +290,14 @@ await step("Twitch follows show in the picker with live dots and viewer counts",
   if (channels.includes("chameleoncafe")) throw new Error("a follow was joined without asking");
 });
 
-await step("channel switch blocks send until unlock (in the bottom bar)", async () => {
-  await page.getByTestId("bottom-bar").getByTestId("channel-switch-ack").waitFor({ timeout: 5_000 });
+await step("channel switch blocks send until unlock (in the chat's own line)", async () => {
+  await page.getByTestId("single-header").getByTestId("channel-switch-ack").waitFor({ timeout: 5_000 });
   // The sentence is the button's tooltip now, not a line above it.
   const why = await page.getByTestId("channel-switch-unlock").getAttribute("title");
   if (why !== "You switched channels. Confirm before sending.") throw new Error(`unlock tooltip: "${why}"`);
   if (await page.getByTestId("channel-switch-ack").locator("p").count()) throw new Error("the line above the button is back");
   const unlock = page.getByTestId("channel-switch-unlock");
-  if ((await unlock.innerText()).trim() !== "chat in #geckotown") {
+  if (words(await unlock.innerText()) !== "chat in #geckotown") {
     throw new Error(`unlock button text: "${await unlock.innerText()}"`);
   }
   await shot("04b-channel-ack");
@@ -281,31 +305,106 @@ await step("channel switch blocks send until unlock (in the bottom bar)", async 
   await page.getByLabel("Message #geckotown").waitFor({ timeout: 3_000 });
 });
 
-await step("bottom bar: 1 2 3 4 6 9 left, message box middle, gear right; nothing above the panes", async () => {
+await step("one line under the chat: 1 2 3 4 6 9 left, then its name and the message box, gear right; nothing above the chat", async () => {
   const viewport = page.viewportSize();
-  const bar = await page.getByTestId("bottom-bar").boundingBox();
-  if (!bar || Math.abs(bar.y + bar.height - viewport.height) > 1) throw new Error(`bar isn't at the bottom: ${JSON.stringify(bar)}`);
+  const bar = await page.getByTestId("single-header").boundingBox();
+  if (!bar || Math.abs(bar.y + bar.height - viewport.height) > 1) throw new Error(`the line isn't at the bottom: ${JSON.stringify(bar)}`);
+  if (await page.getByTestId("bottom-bar").count()) throw new Error("there's a bottom bar too");
   const first = await page.getByTestId("bottom-bar-left").getByTestId("view-1").boundingBox();
   const last = await page.getByTestId("bottom-bar-left").getByTestId("view-9").boundingBox();
-  const middle = await page.getByTestId("bottom-bar-middle").boundingBox();
+  const middle = await page.locator(".zc-line-box").boundingBox();
   const gear = await page.getByTestId("bottom-bar-right").getByTestId("settings-gear").boundingBox();
-  if (!gear || !middle || !first || !last) throw new Error("bottom bar part missing");
+  if (!gear || !middle || !first || !last) throw new Error("a part of the line is missing");
   if (first.x > 24) throw new Error(`view switch isn't at the left (x=${first.x})`);
   if (viewport.width - (gear.x + gear.width) > 24) throw new Error("gear isn't at the right");
-  if (!(last.x + last.width <= middle.x && middle.x + middle.width <= gear.x)) throw new Error("bottom bar order isn't views / box / gear");
-  await page.getByTestId("bottom-bar-middle").getByLabel("Message #geckotown").waitFor({ timeout: 2_000 });
+  if (!(last.x + last.width <= middle.x && middle.x + middle.width <= gear.x)) throw new Error("the order isn't views / box / gear");
+  await page.locator(".zc-line-box").getByLabel("Message #geckotown").waitFor({ timeout: 2_000 });
   await page.getByTestId("bottom-bar-right").getByTestId("connection-status").waitFor({ timeout: 2_000 });
   // Same active style as before: the current view is the filled (primary) button.
   if ((await page.getByTestId("view-1").getAttribute("aria-checked")) !== "true") throw new Error("view 1 isn't marked current");
   if (!/\bbg-primary\b/.test((await page.getByTestId("view-1").getAttribute("class")) ?? "")) throw new Error("current view lost its filled style");
-  // Nothing above the panes: view 1's header starts at the very top of the page.
-  const header = await page.getByTestId("single-header").boundingBox();
-  if (!header || header.y > 1) throw new Error(`something sits above the panes (header at y=${header?.y})`);
+  // Nothing above the chat: its text starts at the very top of the window.
+  const log = await page.getByLabel("Chat messages").boundingBox();
+  if (!log || log.y > 1) throw new Error(`something sits above the chat (it starts at y=${log?.y})`);
   // The gear still opens the same Settings panel.
   await page.getByTestId("settings-gear").click();
   await page.getByTestId("settings-panel").waitFor({ timeout: 3_000 });
   await closeSettings();
-  await shot("04d-bottom-bar");
+  await shot("04d-one-line");
+});
+
+await step("the window's title bar comes only at the top edge: it moves, maximizes, minimizes and closes", async () => {
+  const viewport = page.viewportSize();
+  const middle = viewport.width / 2;
+  await watchWindow();
+  const expectTold = async (want, after) => {
+    const got = await windowTold();
+    if (got !== want) throw new Error(`${after}: the window was told "${got}", not "${want}"`);
+  };
+  // The strip with the name, and the buttons on it.
+  const barIs = (opacity) =>
+    page.waitForFunction(
+      (o) => ["window-strip", "window-buttons"].every((id) => getComputedStyle(document.querySelector(`[data-testid='${id}']`)).opacity === o),
+      opacity,
+      { timeout: 2_000 },
+    );
+  const drag = async (y) => {
+    await page.mouse.move(middle, y);
+    await page.mouse.down();
+    await page.mouse.move(middle + 20, y + 3, { steps: 4 });
+    await page.mouse.up();
+  };
+  await page.mouse.move(middle, 300);
+  await barIs("0");
+  // A little lower is the chat's own text: nothing there moves the window, and no button is in the way.
+  await drag(24);
+  await expectTold("", "a drag over the chat's first line");
+  await page.mouse.click(viewport.width - 14, 24);
+  await expectTold("", "a click in the chat's top corner");
+
+  await page.mouse.move(middle, 4);
+  await barIs("1");
+  await page.getByTestId("window-strip").getByText("ZooChattr").waitFor({ timeout: 2_000 });
+  await page.waitForTimeout(250);
+  await shot("04d2-window-strip");
+  await drag(6);
+  await expectTold("startDragging", "a drag at the top edge");
+  await page.mouse.dblclick(middle, 6);
+  await expectTold("toggleMaximize", "a double-click at the top edge");
+  const buttons = page.getByTestId("window-buttons");
+  for (const [name, action] of [["Minimize", "minimize"], ["Maximize", "toggleMaximize"], ["Close", "close"]]) {
+    await buttons.getByRole("button", { name }).click();
+    await expectTold(action, name);
+  }
+  await page.mouse.move(middle, 300);
+  await barIs("0");
+
+  // Thrown to the top of the screen the pointer ends on the window's resize edge, outside the page: it comes for that too.
+  await page.evaluate(() => Object.defineProperty(window, "screenY", { value: 0, configurable: true }));
+  await page.mouse.move(middle, 60);
+  await page.mouse.move(middle, -1);
+  await barIs("1");
+  await page.mouse.move(middle, 200);
+  await barIs("0");
+});
+
+await step("what a chat asks of you sits beside your text, not on a line of its own", async () => {
+  const input = await messageBox(page, "geckotown");
+  await mockPost("/__room?channel=geckotown&followers=10&slow=30");
+  const rules = page.locator(".zc-line-box").getByTestId("room-rules");
+  await rules.waitFor({ timeout: 5_000 });
+  const said = await rules.locator("[title]").evaluateAll((els) => els.map((el) => el.getAttribute("title")));
+  if (said.join() !== "Followers (10m+),Slow mode 30s") throw new Error(`the rules say "${said.join()}"`);
+  await rules.getByText("10m", { exact: true }).waitFor({ timeout: 2_000 });
+  const middleOf = async (what) => {
+    const box = await what.boundingBox();
+    return box.y + box.height / 2;
+  };
+  const off = (await middleOf(rules)) - (await middleOf(input));
+  if (Math.abs(off) > 2) throw new Error(`the rules are ${off} px off the line you type in`);
+  await shot("04d3-room-rules");
+  await mockPost("/__room?channel=geckotown");
+  await rules.waitFor({ state: "detached", timeout: 5_000 });
 });
 
 await step("send a message; Twitch's echo replaces the local copy (with emote)", async () => {
@@ -519,12 +618,14 @@ await step("Ctrl+G, Ctrl+K, Ctrl+1, drag swap and picker replace", async () => {
   await page.getByTestId("chat-grid").waitFor({ timeout: 3_000 });
   if ((await orderOf()).join() !== before.join()) throw new Error(`grid order changed: ${await orderOf()}`);
 
-  const source = page.getByTestId(`grid-header-${before[0]}`);
+  // The message box lies over a chat's whole line for a moment after you wrote there.
+  await page.locator(".zc-line-box-wide").waitFor({ state: "detached", timeout: 3_000 });
+  const source = page.getByTestId(`grid-header-${before[0]}`).locator("[data-chat-handle]");
   const target = page.locator(`[data-grid-channel="${before[1]}"]`);
   const a = await source.boundingBox();
   const b = await target.boundingBox();
   if (!a || !b) throw new Error("missing drag boxes");
-  await page.mouse.move(a.x + Math.min(80, a.width * 0.35), a.y + a.height / 2);
+  await page.mouse.move(a.x + 8, a.y + a.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2, b.y + Math.min(80, b.height / 2), { steps: 20 });
   await page.mouse.up();
@@ -732,31 +833,37 @@ await step("mention sound chimes once per cooldown for any open chat", async () 
   await page.waitForFunction((n) => window.__zoochattrStats().mentionChimes > n, held, { timeout: 8_000 });
 });
 
-await step("a mention in a chat that isn't on screen shows in the bottom bar; a click opens that chat alone", async () => {
+await step("a mention in a chat that isn't on screen shows beside the views; a click opens that chat alone", async () => {
   await openAlone("geckotown");
-  const barHeight = async () => (await page.getByTestId("bottom-bar").boundingBox()).height;
   const count = page.getByTestId("mentions-elsewhere");
   await openAlone("lizardlounge"); // reads the mentions of the step above
   await openAlone("geckotown");
   if (await count.count()) throw new Error(`a count without a mention: ${await count.getAttribute("aria-label")}`);
-  const before = await barHeight();
   await mockPost("/__say?channel=lizardlounge&text=" + encodeURIComponent("@geckotester over here"));
   await count.waitFor({ timeout: 5_000 });
   const name = await count.getAttribute("aria-label");
   if (name !== "1 mention in #lizardlounge") throw new Error(`the count is called "${name}"`);
-  if ((await barHeight()) !== before) throw new Error(`the bar went from ${before} to ${await barHeight()} px`);
+  const at = await count.boundingBox();
+  const title = await page.getByTestId("single-header").locator(".zc-title").boundingBox();
+  if (at.x + at.width > title.x) throw new Error(`the count ends at ${at.x + at.width} px, over the chat's name at ${title.x} px`);
   await shot("05f-mention-elsewhere");
   await count.click();
   await page.locator('[data-single-header="lizardlounge"]').waitFor({ timeout: 3_000 });
   await count.waitFor({ state: "detached", timeout: 3_000 });
   await openAlone("geckotown");
-  // By keyboard the focus must not get lost with the button.
+  // By keyboard: Tab goes on to it from the views, also where those are folded up. The focus must not get lost with it.
+  const size = page.viewportSize();
+  await page.setViewportSize({ ...size, width: 700 });
   await mockPost("/__say?channel=lizardlounge&text=" + encodeURIComponent("@geckotester once more"));
-  await count.focus({ timeout: 5_000 });
+  await count.waitFor({ timeout: 5_000 });
+  await page.getByTestId("view-1").focus();
+  await page.keyboard.press("Tab");
+  if (!(await count.evaluate((el) => el === document.activeElement && getComputedStyle(el).opacity === "1"))) throw new Error("Tab from the views doesn't get to the count");
   await page.keyboard.press("Enter");
   await count.waitFor({ state: "detached", timeout: 3_000 });
   await page.waitForTimeout(150);
   if (await page.evaluate(() => document.activeElement === document.body)) throw new Error("opening the chat by keyboard lost the focus");
+  await page.setViewportSize(size);
   await openAlone("geckotown");
 });
 await mockPost("/__quiet/off"); // resume even if a step above failed
@@ -850,12 +957,13 @@ await step("per-channel overrides turn a source off in one channel only", async 
 
 await step("Problems lists a failed emote download", async () => {
   await mockPost("/__fail-emotes?provider=7tv");
-  // Reload emotes is on the channel's right-click menu (pane header or picker row).
-  await page.getByTestId("single-header").click({ button: "right" });
+  // Reload emotes is on the channel's right-click menu (its name or its picker row).
+  const name = page.getByTestId("single-header").locator(".zc-title");
+  await name.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Reload emotes" }).click();
   await page.waitForTimeout(1_000);
-  // Emote status from the same menu opens the table under the header.
-  await page.getByTestId("single-header").click({ button: "right" });
+  // Emote status from the same menu opens the table beside the name.
+  await name.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Emote status…" }).click();
   await page.getByTestId("emote-status").getByText("Emotes in #geckotown").waitFor({ timeout: 3_000 });
   await page.keyboard.press("Escape");
@@ -869,7 +977,7 @@ await step("Problems lists a failed emote download", async () => {
   await page.getByText("No problems so far.").waitFor({ timeout: 3_000 });
   await closeSettings();
   await mockPost("/__unfail-emotes");
-  await page.getByTestId("single-header").click({ button: "right" });
+  await name.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Reload emotes" }).click();
 });
 
@@ -929,7 +1037,7 @@ await step("narrow window: sending brings a stacked pane, and your message, back
   const size = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 640 });
   await view(2);
-  await page.getByText(/panes are stacked/).waitFor({ timeout: 3_000 });
+  await page.getByText("Narrow window: fewer columns").waitFor({ timeout: 3_000 });
   await page.getByTestId("grid-canvas").evaluate((el) => (el.scrollTop = 0));
   const input = await messageBox(page, "geckotown");
   await input.fill("said in a narrow window");
@@ -953,7 +1061,7 @@ await step("the shared message box sends to the focused grid pane", async () => 
   await page.getByTestId("grid-header-lizardlounge").click();
   const unlock = page.getByTestId("channel-switch-unlock");
   await unlock.waitFor({ timeout: 5_000 });
-  if ((await unlock.innerText()).trim() !== "chat in #lizardlounge") {
+  if (words(await unlock.innerText()) !== "chat in #lizardlounge") {
     throw new Error(`grid unlock text: "${await unlock.innerText()}"`);
   }
   await shot("05b-grid-channel-ack");
@@ -988,6 +1096,225 @@ await step("grid Tab-complete list stays visible (not clipped by the box)", asyn
   await view(1);
 });
 
+await step("narrow chats: the view switch shows only its current number until you point at it", async () => {
+  await view(3);
+  const left = page.getByTestId("bottom-bar-left");
+  const three = left.getByTestId("view-3");
+  const six = left.getByTestId("view-6");
+  await page.mouse.move(640, 300);
+  await six.waitFor({ state: "hidden", timeout: 2_000 });
+  const folded = await left.boundingBox();
+  // Pressed right where the "3" was: the numbers that open under the pointer must not take that click.
+  await page.mouse.click(folded.x + 18, folded.y + folded.height / 2);
+  await six.waitFor({ timeout: 2_000 });
+  if ((await three.getAttribute("aria-checked")) !== "true") throw new Error("a click on the current number changed the view");
+  await shot("05h-views-open");
+  await page.mouse.move(640, 300);
+  await six.waitFor({ state: "hidden", timeout: 2_000 });
+  // The same by keyboard.
+  await three.focus();
+  await six.waitFor({ timeout: 2_000 });
+  await three.blur();
+  await six.waitFor({ state: "hidden", timeout: 2_000 });
+  // A double-click on a number is one click: in the view it opens, another number can be under the pointer.
+  for (const n of [1, 3, 2, 3]) {
+    await left.getByRole("radiogroup").hover();
+    await left.getByTestId(`view-${n}`).dblclick();
+    await page.mouse.move(640, 300);
+    if ((await left.getByTestId(`view-${n}`).getAttribute("aria-checked")) !== "true") throw new Error(`a double-click on ${n} opened another view`);
+  }
+});
+
+await step("narrow chats: while you write, the message box also takes the line of the chat beside it", async () => {
+  const pane = page.locator('[data-grid-channel="lizardlounge"]');
+  const heights = () => page.locator("[data-testid^='grid-log-']").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)).join());
+  await page.getByTestId("grid-header-lizardlounge").getByRole("heading").click();
+  const chats = await heights();
+  const input = await messageBox(page, "lizardlounge");
+  await input.focus();
+  const wide = page.locator(".zc-line-box-wide");
+  await wide.waitFor({ timeout: 2_000 });
+  const line = await pane.boundingBox();
+  const box = await wide.boundingBox();
+  if (box.width < line.width * 1.5) throw new Error(`the box is ${box.width}px wide over a ${line.width}px chat`);
+  if ((await heights()) !== chats) throw new Error(`the chats moved: ${chats} -> ${await heights()}`);
+  await input.fill("half a thought");
+  await shot("05i-wide-message-box");
+  // When you leave it, both lines come back and your text waits in its own chat.
+  await input.blur();
+  await wide.waitFor({ state: "detached", timeout: 2_000 });
+  const rest = await page.locator(".zc-line-box").boundingBox();
+  if (rest.x < line.x || rest.x + rest.width > line.x + line.width) throw new Error("the box still lies over the chat beside it");
+  if ((await input.inputValue()) !== "half a thought") throw new Error(`the text became "${await input.inputValue()}"`);
+  await input.fill("");
+});
+
+await step("narrow chats: a reply is a line of its own over its chat, and leaves your text its room", async () => {
+  const pane = page.locator('[data-grid-channel="lizardlounge"]');
+  const input = await messageBox(page, "lizardlounge");
+  await input.focus();
+  await page.locator(".zc-line-box-wide").waitFor({ timeout: 2_000 });
+  const room = (await input.boundingBox()).width;
+  await mockPost("/__say?channel=lizardlounge&who=3&text=" + encodeURIComponent("who wants to answer this"));
+  const row = pane.locator(".chat-row", { hasText: "who wants to answer this" }).last();
+  await row.waitFor({ timeout: 5_000 });
+  await row.hover();
+  await row.getByTitle("Reply", { exact: true }).click();
+  const reply = page.getByTestId("reply-banner");
+  await reply.waitFor({ timeout: 2_000 });
+  await page.keyboard.type("me");
+  if (Math.abs((await input.boundingBox()).width - room) > 1) throw new Error(`room for the text: ${room}px, with a reply ${(await input.boundingBox()).width}px`);
+  await shot("05j-reply-line");
+  const look = async () => {
+    const [chat, line, message] = [await pane.boundingBox(), await reply.boundingBox(), await row.boundingBox()];
+    if (line.x < chat.x - 1 || line.x + line.width > chat.x + chat.width + 1) throw new Error("the reply lies over the chat beside it");
+    if (line.width < chat.width - 3) throw new Error(`the reply is ${line.width}px wide in a ${chat.width}px chat`);
+    if (message.y + message.height > line.y + 1) throw new Error("the reply covers the newest message");
+    return Math.round((await page.getByTestId("grid-log-lizardlounge").boundingBox()).height);
+  };
+  const open = await look();
+  await input.blur();
+  await page.locator(".zc-line-box-wide").waitFor({ state: "detached", timeout: 2_000 });
+  if ((await look()) !== open) throw new Error("the chat moves when the box closes");
+  await page.getByLabel("Cancel reply").click();
+  await reply.waitFor({ state: "detached", timeout: 2_000 });
+  await input.fill("");
+});
+
+await step("a long text: the caret stays in view when the box gets another place", async () => {
+  await view(3);
+  const input = await messageBox(page, "lizardlounge");
+  await input.fill("a long story about a gecko that sits on a warm rock and looks at the penguins ".repeat(4).trim());
+  await input.press("End");
+  // The end of the text is where the caret is.
+  const hidden = () => input.evaluate((el) => Math.round(el.scrollWidth - el.clientWidth - el.scrollLeft));
+  for (const keys of ["Control+g", "Control+g", "Alt+Shift+ArrowRight", "Alt+Shift+ArrowLeft"]) {
+    await page.keyboard.press(keys);
+    await page.waitForTimeout(300);
+    if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error(`${keys}: the caret isn't in the box`);
+    if ((await hidden()) > 40) throw new Error(`${keys}: the caret is ${await hidden()}px outside the box`);
+  }
+  await input.fill("");
+  await input.blur();
+});
+
+await step("the chat you write in can be dragged by its name, and keeps your text and the caret", async () => {
+  // Off the view switch: open, it lies over the name.
+  await page.mouse.move(640, 300);
+  const input = await messageBox(page, "lizardlounge");
+  await input.focus();
+  await input.fill("half a thought");
+  const name = page.locator(".zc-line-box-wide [data-drag]");
+  await name.waitFor({ timeout: 2_000 });
+  const from = await paneOf("lizardlounge");
+  const to = from === 0 ? 1 : 0;
+  const [start, end] = [await name.boundingBox(), await page.locator(`[data-pane-index="${to}"]`).boundingBox()];
+  await page.mouse.move(start.x + 20, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  if ((await paneOf("lizardlounge")) !== to) throw new Error("the chats didn't swap");
+  if ((await input.inputValue()) !== "half a thought") throw new Error(`the text became "${await input.inputValue()}"`);
+  if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error("the caret left the box");
+  await input.fill("");
+  await input.blur();
+});
+
+await step("Ctrl+number with Settings open: Settings goes away when it covers that chat's message box", async () => {
+  await view(4);
+  await openSettings();
+  // The top right chat: Settings lies over the right side.
+  await page.keyboard.press("Control+2");
+  await page.getByTestId("settings-panel").waitFor({ state: "detached", timeout: 2_000 });
+  if (!(await page.evaluate(() => document.activeElement.closest(".zc-line-box") !== null))) throw new Error("the message box doesn't have the keyboard");
+  await page.evaluate(() => document.activeElement.blur());
+  await view(3);
+  await page.mouse.move(640, 300);
+});
+
+await step("right after writing in one chat, the first press on another chat's − works; its picker ends above the views", async () => {
+  await goTo("lizardlounge");
+  await (await messageBox(page, "lizardlounge")).focus();
+  await page.waitForTimeout(400);
+  const index = (await paneOf("lizardlounge")) === 0 ? 1 : 0;
+  const name = await page.locator(`[data-pane-index="${index}"]`).getAttribute("data-grid-channel");
+  await page.evaluate(() => document.activeElement.blur());
+  // As long as a hand presses.
+  await page.getByTestId(`pane-clear-${index}`).click({ delay: 90 });
+  await page.getByTestId(`pane-empty-${index}`).waitFor({ timeout: 2_000 });
+  await openPickerIn(index);
+  const picker = await page.getByTestId("channel-picker").boundingBox();
+  const views = await page.getByTestId("bottom-bar-left").boundingBox();
+  if (picker.y + picker.height > views.y + 1) throw new Error(`the picker ends at ${picker.y + picker.height}, the views start at ${views.y}`);
+  await page.getByTestId(`picker-row-${name}`).click();
+  await page.getByTestId("channel-picker").waitFor({ state: "detached", timeout: 3_000 });
+});
+
+await step("the Tab key gets to every chat's message box, and each chat's name shows once", async () => {
+  // The box only comes into a chat's line with the keyboard, so it waits there after that chat's own buttons.
+  for (const login of ["geckotown", "lizardlounge"]) {
+    await page.locator(`[data-grid-channel="${login}"] [data-testid^="pane-clear-"]`).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el?.closest(".zc-line-box") ? el.closest("[data-grid-channel]").getAttribute("data-grid-channel") : `"${el?.getAttribute("aria-label") ?? el?.tagName}"`;
+    });
+    if (at !== login) throw new Error(`Tab in #${login}'s line got to ${at}`);
+  }
+  // Beside the box where there is room for it, else in the box.
+  const size = page.viewportSize();
+  for (const [n, width] of [[3, 1200], [2, 1000], [2, 1900], [1, 800], [1, 1200]]) {
+    await page.setViewportSize({ ...size, width });
+    await view(n);
+    // Off the view switch: open, it lies over the first chat's box.
+    await page.mouse.move(640, 300);
+    await canChat();
+    const unlock = page.getByTestId("channel-switch-unlock");
+    if (await unlock.count()) {
+      await unlock.click();
+      // The caret comes a moment later. Taken away too early, it would open the box again.
+      await page.waitForFunction(() => document.activeElement?.matches("[data-composer]"), null, { timeout: 3_000 });
+    }
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.locator(".zc-line-box:not([data-writing])").waitFor({ timeout: 5_000 });
+    const seen = await page.evaluate(() => {
+      const box = document.querySelector("[data-composer]");
+      const beside = box.closest(".zc-line").querySelector(".zc-name").getClientRects().length > 0;
+      return { beside, inside: box.placeholder.toLowerCase() === `#${box.dataset.composer}`, says: box.placeholder };
+    });
+    if (seen.beside === seen.inside) throw new Error(`${n} chats, ${width}px: the name shows ${seen.beside ? "twice" : "nowhere"}, the box says "${seen.says}"`);
+  }
+  await page.setViewportSize(size);
+  await view(3);
+});
+
+await step("a name clicked in another chat goes into that chat's message box, with the caret", async () => {
+  const input = page.getByLabel("Message #geckotown");
+  let name = "";
+  for (let tries = 1; ; tries++) {
+    await goTo("lizardlounge");
+    const said = `that is my name ${tries}`;
+    await mockPost("/__say?channel=geckotown&who=3&text=" + encodeURIComponent(said));
+    const row = page.locator('[data-grid-channel="geckotown"] .chat-row', { hasText: said }).last();
+    await row.waitFor({ timeout: 5_000 });
+    const who = row.getByTitle(/^Mention @/);
+    name = (await who.getAttribute("title")).replace("Mention ", "");
+    // As long as a hand presses: a chat that moves under the pointer in that time loses the click.
+    await who.click({ delay: 90 });
+    const there = await input.waitFor({ timeout: 2_000 }).then(() => true, () => false);
+    if (there) break;
+    // Somebody can say something in just that moment, but not three times.
+    if (tries === 3) throw new Error("three clicks on a name didn't open that chat's message box");
+  }
+  await page.waitForTimeout(200);
+  if ((await input.inputValue()) !== `${name} `) throw new Error(`the box says "${await input.inputValue()}", not "${name} "`);
+  if (!(await input.evaluate((el) => el === document.activeElement))) throw new Error("the caret isn't in the box");
+  await input.fill("");
+  await view(1);
+});
+
 await step("history server fills in chat said while ZooChattr was closed, once each", async () => {
   await openSettings();
   await page.getByTestId("settings-search").fill("History server");
@@ -1010,7 +1337,7 @@ await step("history server fills in chat said while ZooChattr was closed, once e
   // Only the history server has these.
   await mockPost("/__history?channel=geckotown&n=3&text=" + encodeURIComponent("missed while closed"));
   await page.reload();
-  await page.getByTestId("bottom-bar").waitFor({ timeout: 10_000 });
+  await page.getByTestId("bottom-bar-left").waitFor({ timeout: 10_000 });
   await openAlone("geckotown");
   await rowsWith("missed while closed 3").first().waitFor({ timeout: 15_000 });
   await page.getByText("Filled in 3 messages from your history server.").waitFor({ timeout: 3_000 });
@@ -1095,14 +1422,14 @@ await step("appearance themes", async () => {
 });
 
 await step("read only hides the message box (Ctrl+Shift+R and Settings)", async () => {
-  const boxShown = () => page.locator('input[placeholder*=" to #"]').or(page.getByTestId("channel-switch-unlock")).first();
+  const boxShown = () => page.locator("[data-composer]").or(page.getByTestId("channel-switch-unlock")).first();
   await boxShown().waitFor({ timeout: 5_000 });
   await page.keyboard.press("Control+Shift+R");
   await page.getByTestId("composer").waitFor({ state: "detached", timeout: 3_000 });
   if (await page.getByTestId("channel-switch-ack").count()) {
     throw new Error("channel confirm still visible in read only");
   }
-  if (await page.locator('input[placeholder*=" to #"]').count()) {
+  if (await page.locator("[data-composer]").count()) {
     throw new Error("composer still visible in read only");
   }
   await openSettings();
@@ -1117,6 +1444,21 @@ await step("read only hides the message box (Ctrl+Shift+R and Settings)", async 
   await closeSettings();
   await boxShown().waitFor({ timeout: 5_000 });
   await shot("07-read-only-off");
+
+  // Going to another chat and back while the box is hidden: the chat has to be confirmed again.
+  await view(2);
+  for (const name of ["geckotown", "lizardlounge"]) await showInGrid(name);
+  await goTo("geckotown");
+  await messageBox(page, "geckotown");
+  await page.locator('[data-composer="geckotown"]').waitFor({ timeout: 2_000 });
+  await page.keyboard.press("Control+Shift+R");
+  await page.locator("[data-composer]").waitFor({ state: "detached", timeout: 3_000 });
+  await goTo("lizardlounge");
+  await page.keyboard.press("Control+Shift+R");
+  await page.getByRole("button", { name: /chat in #lizardlounge/i }).waitFor({ timeout: 3_000 });
+  await goTo("geckotown");
+  await page.getByRole("button", { name: /chat in #geckotown/i }).waitFor({ timeout: 3_000 });
+  await openAlone("geckotown");
 });
 
 await step("log out falls back to anonymous reading", async () => {
@@ -1124,7 +1466,7 @@ await step("log out falls back to anonymous reading", async () => {
   await page.getByRole("button", { name: "Log out" }).click();
   await page.getByText("Not logged in").waitFor({ timeout: 5_000 });
   await closeSettings();
-  await page.getByText("You're reading anonymously").waitFor({ timeout: 5_000 });
+  await page.getByTestId("login-prompt").waitFor({ timeout: 5_000 });
   await openPickerIn("single");
   // Logged out: no follows, no dots, a note to log in; Added still lists the channels.
   await page.getByTestId("picker-follows-note").getByText("Log in to see the channels you follow.").waitFor({ timeout: 5_000 });
@@ -1136,7 +1478,7 @@ await step("log out falls back to anonymous reading", async () => {
 await step("an older login without the follows permission asks to log in again", async () => {
   await mockPost("/__old-scopes");
   try {
-    await page.getByRole("button", { name: "Log in with Twitch" }).first().click();
+    await page.getByTestId("login-prompt").click();
     await page.getByRole("button", { name: "Get a login code" }).click();
     await canChat();
     await openPickerIn("single");
@@ -1158,10 +1500,11 @@ await step("an older login without the follows permission asks to log in again",
   }
 });
 
-await step("small window: the bottom bar and the picker still fit", async () => {
+await step("small window: the name goes on top beside the window's buttons, and the message box into a bar", async () => {
   await page.setViewportSize({ width: 420, height: 760 });
   await openAlone("lizardlounge");
-  await page.getByText("#Lizardlounge").first().waitFor({ timeout: 5_000 });
+  const name = page.getByTestId("single-header").getByRole("heading", { name: "#Lizardlounge" });
+  await name.waitFor({ timeout: 5_000 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (overflow > 0) throw new Error(`page scrolls sideways by ${overflow}px`);
   const last = await page.getByTestId("view-9").boundingBox();
@@ -1171,7 +1514,64 @@ await step("small window: the bottom bar and the picker still fit", async () => 
   // Narrow window: the message box has a row of its own, so there's room to type.
   const middle = await page.getByTestId("bottom-bar-middle").boundingBox();
   if (!middle || middle.width < 380) throw new Error(`message box row is only ${middle?.width}px wide`);
+  // The window's buttons are always there, and nothing of the chat is under them.
+  const header = await page.getByTestId("single-header").boundingBox();
+  const own = await page.getByTestId("window-buttons").boundingBox();
+  if (header.y > 1 || own.y > 1 || own.x + own.width < 419) throw new Error(`header ${JSON.stringify(header)}, window buttons ${JSON.stringify(own)}`);
+  await name.hover();
+  await page.waitForTimeout(300);
+  const pickButton = await page.getByTestId("single-pick").boundingBox();
+  if (pickButton.x + pickButton.width > own.x) throw new Error("the chat's ⋯ is under the window's buttons");
+  // The free part of the header is the window's title bar.
+  await watchWindow();
+  await page.mouse.move(own.x - 60, 16);
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await page.mouse.move(own.x - 90, 20, { steps: 4 });
+  await page.mouse.up();
+  const told = await windowTold();
+  if (told !== "startDragging") throw new Error(`a drag on the header told the window "${told}"`);
   await shot("08-small-window");
+});
+
+await step("small window with four chats: pictures swap them, names move the window, the corner chat's − and ⋯ wait for you", async () => {
+  await page.setViewportSize({ width: 500, height: 700 });
+  await view(4);
+  await pick(0, "geckotown");
+  await pick(1, "lizardlounge");
+  await watchWindow();
+  const orderOf = () => page.locator("[data-grid-channel]").evaluateAll((els) => els.map((el) => el.getAttribute("data-grid-channel")).join());
+  const corner = page.locator("[data-corner]");
+  const buttons = () => corner.locator(".zc-pane-buttons button").evaluateAll((els) => els.map((el) => el.offsetWidth));
+  await page.mouse.move(250, 400);
+  await page.waitForTimeout(400);
+  // At rest "−" would be right beside the window's Minimize.
+  const rest = await buttons();
+  if (rest.length !== 2 || rest.some(Boolean)) throw new Error(`the corner chat's buttons are ${rest.join()} px wide at rest`);
+  await corner.getByRole("heading").hover({ position: { x: 6, y: 9 } });
+  await page.waitForTimeout(400);
+  const there = await buttons();
+  if (there.some((width) => width < 20)) throw new Error(`the corner chat's buttons are ${there.join()} px wide while you point at its name`);
+  await shot("08b-small-window-grid");
+
+  const drag = async (what, to) => {
+    const from = await what.boundingBox();
+    await page.mouse.move(from.x + 6, from.y + from.height / 2);
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+  };
+  const first = page.getByTestId("grid-header-geckotown");
+  const other = await page.locator('[data-grid-channel="lizardlounge"]').boundingBox();
+  const before = await orderOf();
+  await drag(first.getByRole("heading"), other);
+  let told = await windowTold();
+  if (told !== "startDragging" || (await orderOf()) !== before) throw new Error(`dragging a name told the window "${told}", and the chats are ${await orderOf()}`);
+  await drag(first.locator("[data-chat-handle]"), other);
+  told = await windowTold();
+  if (told || (await paneOf("geckotown")) !== 1 || (await paneOf("lizardlounge")) !== 0) throw new Error(`dragging a picture told the window "${told}", and the chats are ${await orderOf()}`);
 });
 
 await step("an open chat lets go of lines that left its buffer", async () => {

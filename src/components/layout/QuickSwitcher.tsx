@@ -48,7 +48,7 @@ export function QuickSwitcher() {
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 grid place-items-start justify-center bg-background/80 pt-[15vh]" role="presentation" onMouseDown={close}>
+    <div className="fixed inset-0 z-50 grid place-items-start justify-center bg-background/80 pt-[max(15vh,6.5rem)]" role="presentation" onMouseDown={close}>
       <div
         role="dialog"
         aria-label="Switch channel"

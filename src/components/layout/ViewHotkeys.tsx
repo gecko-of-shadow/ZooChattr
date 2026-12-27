@@ -21,7 +21,12 @@ function focusComposer(channel: string): void {
   requestAnimationFrame(() => {
     const input = document.querySelector<HTMLInputElement>(`[data-composer="${CSS.escape(channel)}"]`);
     // With "Confirm channel before typing" the box shows its "chat in #channel" button instead of the input.
-    (input ?? document.querySelector<HTMLButtonElement>("[data-testid='channel-switch-unlock']"))?.focus();
+    const box = input ?? document.querySelector<HTMLButtonElement>("[data-testid='channel-switch-unlock']");
+    box?.focus();
+    // Settings lies over the upper chats: nobody types into a box they can't see.
+    if (!box || !useUi.getState().settingsOpen) return;
+    const { left, top, width, height } = box.getBoundingClientRect();
+    if (!box.contains(document.elementFromPoint(left + width / 2, top + height / 2))) useUi.setState({ settingsOpen: false });
   });
 }
 
@@ -83,8 +88,8 @@ export function ViewHotkeys() {
               ? "Read only on: message box hidden"
               : "Read only off"
             : on
-              ? "Bottom bar hidden. Ctrl+Shift+H shows it again"
-              : "Bottom bar shown";
+              ? "Message box, views and gear hidden. Ctrl+Shift+H shows them again"
+              : "Message box, views and gear shown";
         useUi.setState((u) => ({ liveMessage: text, liveNonce: u.liveNonce + 1 }));
         return;
       }

@@ -257,7 +257,7 @@ async function typing(page) {
 
 async function login(page) {
   // The login prompt sits where the shared message box goes until you're logged in.
-  await page.getByRole("button", { name: "Log in with Twitch" }).first().click();
+  await page.getByTestId("login-prompt").click();
   await page.getByRole("button", { name: "Get a login code" }).click();
   await page.locator("[data-composer], [data-testid='channel-switch-unlock']").first().waitFor({ timeout: 20_000 });
   await page.getByRole("dialog", { name: /Log in with Twitch/ }).waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});

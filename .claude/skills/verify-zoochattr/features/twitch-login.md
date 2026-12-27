@@ -11,7 +11,7 @@ Login uses Twitch's device code. ZooChattr shows a code, the person approves it 
 
 ## How to get to it (user POV)
 
-- Choose "Log in with Twitch" on the bottom bar, or the same button in Settings → Account & history.
+- Choose "Log in to chat" beside the focused chat's name, or "Log in with Twitch" in Settings → Account & history.
 - Choose "Get a login code".
 - On the mock, the code approves itself. On real Twitch, open the link and enter the code.
 - Log out from Settings → Account & history.
@@ -23,7 +23,7 @@ Preconditions:
 - Desktop doctor is healthy. `geckotown` may already be joined; login does not require it.
 - This recipe is written for the mock boundary that `launch` starts. If doctor says `standIn`, the session is in `sessionStorage` and is dropped when that Chrome closes. Say so.
 
-- **Start.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Log in with Twitch"` then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Get a login code"`.
+- **Start.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid login-prompt` then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Get a login code"`.
 - **See the code.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "GECKO123" --timeout 10000` and screenshot `--out login/code.png`. The dialog says the password never touches the app.
 - **Approved.** Wait until the dialog closes and the status text is "Connected · geckotester" (`--timeout 20000`). Screenshot `--out login/in.png`. The bottom of a joined channel is the message box or "chat in #channel", not the anonymous prompt.
 - **Where the token lives.** `side-effect` must not contain `accessToken` or `oauth:`. The keyring crate stores account `twitch-session` on service `ZooChattr`. Windows Credential Manager shows that as target `twitch-session.ZooChattr`. The history read token is account `history-token` on the same service (`history-token.ZooChattr`). A verify launch sets `ZOOCHATTR_VERIFY=1` and uses service `ZooChattr-verify` instead (`twitch-session.ZooChattr-verify` and `history-token.ZooChattr-verify`). It must not read or delete the `ZooChattr` service. `verify-guard.txt` in the evidence directory says `credential_service=ZooChattr-verify`. Do not dump either credential into evidence.

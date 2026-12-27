@@ -218,7 +218,8 @@ function MessageRowInner({
       className={cn(
         "chat-row chat-hang group relative py-1 pr-3 leading-[1.6] break-words [overflow-wrap:anywhere]",
         prefs.zebra && "chat-row-zebra",
-        replyable && "pr-8",
+        // The Reply arrow lies over the end of the last line, and only while you point at the row. Without a mouse it always shows, so there it keeps its own room.
+        replyable && "[@media(hover:none)]:pr-8",
         message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--mention)]",
         message.highlighted && !message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--zc-accent-2)]",
         message.firstMsg && !message.mention && !message.highlighted && "shadow-[inset_3px_0_0_var(--zc-accent-2)]",
@@ -234,7 +235,8 @@ function MessageRowInner({
         <button
           type="button"
           tabIndex={-1}
-          className="pointer-events-none absolute top-0.5 right-1 rounded-md p-1 text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-80"
+          // On the last line, which is seldom full, so it seldom covers a word.
+          className="pointer-events-none absolute right-1 bottom-0.5 rounded-md bg-surface-2 p-1 text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-80"
           aria-label={`Reply to ${name}`}
           title="Reply"
           onClick={() =>

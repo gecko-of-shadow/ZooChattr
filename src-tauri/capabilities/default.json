@@ -6,6 +6,10 @@
   "permissions": [
     "core:default",
     "core:window:allow-request-user-attention",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
     "opener:default",
     "allow-app-info",
     "allow-settings-load",
@@ -33,6 +37,7 @@
     "allow-open-settings-window-cmd",
     "allow-spell-check",
     "allow-spell-suggest",
+    "allow-maximize-button",
     "allow-tts-key-saved",
     "allow-tts-key-check",
     "allow-tts-key-clear",

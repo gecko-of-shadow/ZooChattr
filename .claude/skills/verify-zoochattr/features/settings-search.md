@@ -1,6 +1,6 @@
 # Settings search
 
-The gear opens Settings over the right side of the window. Chat keeps running behind it. A search box filters every section. Seven sections are listed on the left with a count: Appearance, Chat & mentions, Emotes, Per channel, Window & startup, Account & history, About & data. Esc or the X closes the panel and puts focus back on the gear.
+The gear opens Settings over the right side of the window. Chat keeps running behind it. A search box filters every section. Seven sections are listed on the left with a count: Appearance, Chat & mentions, Emotes, Per channel, Window & startup, Account & history, About & data. Esc or the ← closes the panel and puts focus back on the gear.
 
 ## Sub-features
 
@@ -12,10 +12,10 @@ The gear opens Settings over the right side of the window. Chat keeps running be
 
 ## How to get to it (user POV)
 
-- Choose the gear at the top right, or the tray item Settings… on Windows.
+- Choose the gear at the bottom right, or the tray item Settings… on Windows.
 - Type in "Search settings".
 - Choose a section in the list "Settings sections".
-- Press Esc or the X.
+- Press Esc or the ← at the top left.
 
 ## Driving it with verify-zoochattr
 

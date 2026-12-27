@@ -5,7 +5,7 @@ interface ErrorBoundaryProps {
   /** One sentence, shown instead of the part that failed. */
   message: string;
   children: ReactNode;
-  /** One line, for a spot in the bottom bar. */
+  /** One line, for the message box's place. */
   compact?: boolean;
   /** When this changes (another channel, another view), the part is drawn again. */
   resetKey?: string | null;

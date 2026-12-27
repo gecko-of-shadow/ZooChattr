@@ -30,6 +30,7 @@ fn main() {
                 "open_settings_window_cmd",
                 "spell_check",
                 "spell_suggest",
+                "maximize_button",
                 "tts_key_saved",
                 "tts_key_check",
                 "tts_key_clear",

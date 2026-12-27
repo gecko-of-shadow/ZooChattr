@@ -77,6 +77,13 @@ const avatar = (login) =>
 
 const roomId = (channel) => String(100000 + ([...channel].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) % 900000));
 
+/** channel -> chat modes set with POST /__room. */
+const rooms = new Map();
+function roomStateLine(channel) {
+  const modes = { "emote-only": 0, "followers-only": -1, slow: 0, "subs-only": 0, ...rooms.get(channel) };
+  return `@${tagString({ ...modes, r9k: 0, "room-id": roomId(channel) })} :tmi.twitch.tv ROOMSTATE #${channel}`;
+}
+
 /** Providers that should answer with 500 until cleared (for the Problems e2e step). */
 const failProviders = new Set();
 
@@ -400,6 +407,18 @@ const httpServer = http.createServer(async (req, res) => {
     case "POST /__offline":
       live.delete(url.searchParams.get("channel") ?? "");
       return json(res, 200, { live: Object.fromEntries(live) });
+    // Chat modes of a channel: ?channel=x&followers=10&slow=30&subs=1&emotes=1. Left out: that mode is off.
+    case "POST /__room": {
+      const channel = url.searchParams.get("channel") ?? "";
+      rooms.set(channel, {
+        "emote-only": url.searchParams.get("emotes") ? 1 : 0,
+        "followers-only": Number(url.searchParams.get("followers") ?? -1),
+        slow: Number(url.searchParams.get("slow") ?? 0),
+        "subs-only": url.searchParams.get("subs") ? 1 : 0,
+      });
+      for (const client of clients) if (client.channels.has(channel)) client.send(roomStateLine(channel));
+      return json(res, 200, { room: rooms.get(channel) });
+    }
     case "POST /__old-scopes":
       // Next logins look like they predate the follows permission (for the "Log in again" chip).
       grantScopes = ["chat:read", "chat:edit"];
@@ -541,7 +560,7 @@ wss.on("connection", (socket) => {
         if (channel.startsWith("nosuch")) return;
         client.channels.add(channel);
         client.send(`:${client.nick}!${client.nick}@${client.nick}.tmi.twitch.tv JOIN #${channel}`);
-        client.send(`@emote-only=0;followers-only=-1;r9k=0;room-id=${roomId(channel)};slow=0;subs-only=0 :tmi.twitch.tv ROOMSTATE #${channel}`);
+        client.send(roomStateLine(channel));
         if (client.authed) {
           client.send(`@badge-info=;badges=moderator/1;color=#8FE05A;display-name=${USER.displayName};emote-sets=0;mod=1 :tmi.twitch.tv USERSTATE #${channel}`);
         }

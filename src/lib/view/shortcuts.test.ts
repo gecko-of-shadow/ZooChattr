@@ -6,7 +6,7 @@ function press(overrides: Partial<ShortcutEvent>): ShortcutEvent {
 }
 
 describe("viewShortcut", () => {
-  it("maps Ctrl+Shift+R to read only and Ctrl+Shift+H to hiding the top strip", () => {
+  it("maps Ctrl+Shift+R to read only and Ctrl+Shift+H to hiding the message box, views and gear", () => {
     expect(viewShortcut(press({ key: "R", ctrlKey: true, shiftKey: true }))).toEqual({ type: "read-only" });
     expect(viewShortcut(press({ key: "H", ctrlKey: true, shiftKey: true }))).toEqual({ type: "hide-ui" });
     // Plain Ctrl+R / Ctrl+H stay with whatever the system does.

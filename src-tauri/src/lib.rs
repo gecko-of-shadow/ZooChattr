@@ -1,6 +1,7 @@
 mod secrets;
 mod startup;
 mod storage;
+mod titlebar;
 mod update;
 mod tts;
 mod verify;
@@ -486,8 +487,8 @@ fn apply_saved_geom(window: &WebviewWindow, geom: &storage::WindowGeom) {
         _ => (0, 0),
     };
     let _ = window.set_size(Size::Physical(tauri::PhysicalSize {
-        width: geom.width.saturating_sub(frame_width).max(360),
-        height: geom.height.saturating_sub(frame_height).max(420),
+        width: geom.width.max(360).saturating_sub(frame_width),
+        height: geom.height.max(420).saturating_sub(frame_height),
     }));
     if geom.maximized {
         let _ = window.maximize();
@@ -730,6 +731,9 @@ pub fn run() {
                     }
                 }
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    if matches!(event, WindowEvent::Resized(_)) {
+                        titlebar::resized(&webview);
+                    }
                     schedule_window_geom_save(&webview);
                 }
                 WindowEvent::Destroyed => {
@@ -768,6 +772,7 @@ pub fn run() {
             open_settings_window_cmd,
             spell_check,
             spell_suggest,
+            titlebar::maximize_button,
             tts::tts_key_saved,
             tts::tts_key_check,
             tts::tts_key_clear,

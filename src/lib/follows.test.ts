@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasFollowsScope, liveLabel, sameLive } from "./follows";
+import { hasFollowsScope, liveLabel, sameLive, shortLiveLabel } from "./follows";
 
 // The strip's order and Move left/right tests became channelPicker.test.ts (Following/Added split, Move up/down).
 describe("helpers", () => {
@@ -13,6 +13,14 @@ describe("helpers", () => {
     expect(liveLabel(1234)).toBe("1,234 watching");
     expect(liveLabel(0)).toBe("0 watching");
     expect(liveLabel(undefined)).toBe("offline");
+  });
+
+  it("shortens the viewer count for a narrow pane", () => {
+    expect(shortLiveLabel(87)).toBe("87");
+    expect(shortLiveLabel(1234)).toBe("1.2K");
+    expect(shortLiveLabel(40_302)).toBe("40.3K");
+    expect(shortLiveLabel(1_000_000)).toBe("1M");
+    expect(shortLiveLabel(undefined)).toBe("offline");
   });
 
   it("spots unchanged live maps", () => {

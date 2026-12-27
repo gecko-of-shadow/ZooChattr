@@ -22,10 +22,13 @@ export function ViewSwitch({ testIds = true, label = "View: how many chats" }: {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
     event.preventDefault();
-    const index = VIEW_SIZES.indexOf(current);
-    const next = VIEW_SIZES[(index + step + VIEW_SIZES.length) % VIEW_SIZES.length];
-    chat.setView(next);
-    buttons.current[VIEW_SIZES.indexOf(next)]?.focus();
+    const next = (VIEW_SIZES.indexOf(current) + step + VIEW_SIZES.length) % VIEW_SIZES.length;
+    chat.setView(VIEW_SIZES[next]);
+    // The next view can need the other layout: this switch is gone then, and the keyboard goes on in the one there.
+    requestAnimationFrame(() => {
+      const there = "[data-testid='bottom-bar-left'] [role='radio'][aria-checked='true']";
+      (buttons.current[next] ?? document.querySelector<HTMLElement>(there))?.focus();
+    });
   };
 
   return (
@@ -43,11 +46,18 @@ export function ViewSwitch({ testIds = true, label = "View: how many chats" }: {
           title={VIEW_HINTS[view]}
           tabIndex={current === view ? 0 : -1}
           data-testid={testIds ? `view-${view}` : undefined}
-          onClick={() => chat.setView(view)}
+          onClick={(event) => {
+            // The second click of a double-click: in the view the first one picked, another number can be there.
+            if (event.detail > 1) return;
+            chat.setView(view);
+            // In a chat's line the numbers fold up to one when the pointer leaves, or do so in the view you just picked.
+            // The keyboard's place would keep them open after a mouse click.
+            if (event.detail > 0 && event.currentTarget.closest(".zc-line-end")) event.currentTarget.blur();
+          }}
           className={cn(
             "grid h-8 w-7 place-items-center sm:w-8 text-sm font-medium tabular-nums outline-none transition-colors focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             i > 0 && "border-l border-border",
-            current === view ? "bg-primary text-primary-foreground" : "bg-surface-2 text-muted-foreground hover:bg-accent hover:text-foreground",
+            current === view ? "bg-primary text-primary-foreground focus-visible:ring-primary-foreground" : "bg-surface-2 text-muted-foreground hover:bg-accent hover:text-foreground",
           )}
         >
           {view}
