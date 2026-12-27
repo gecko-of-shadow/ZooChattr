@@ -4,7 +4,7 @@
 
 A portable Windows 11 desktop app for reading several Twitch chats at once, old-school multi-channel IRC style, with a gecko soul. Log in with Twitch to chat back. Twitch, 7TV, BetterTTV and FrankerFaceZ emotes render inline.
 
-Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it talks to Twitch chat over the official IRC WebSocket, pulls emotes from the public emote APIs, and fills in missed chat from the public [recent-messages](https://recent-messages.robotty.de/) service (you can switch that off). Current version: **0.7.14**.
+Built with Tauri 2, React, TypeScript and Tailwind. No backend of its own: it talks to Twitch chat over the official IRC WebSocket, pulls emotes from the public emote APIs, and fills in missed chat from the public [recent-messages](https://recent-messages.robotty.de/) service (you can switch that off). Current version: **0.7.15**.
 
 ## Features
 
@@ -179,9 +179,11 @@ npm test                # unit tests (IRC parser, reconnects, emote parsing, tok
 npm run typecheck
 cd src-tauri && cargo test
 SOAK_URL=http://127.0.0.1:17420 SOAK_MINUTES=60 SOAK_CHANNELS=xqc,summit1g npm run soak   # live soak, logs to soak/
+SOAK_MOCK=1 SOAK_HISTORY=1 SOAK_MINUTES=15 npm run soak      # memory with saved chat on, against the mock
+node scripts/perf.mjs   # speed with 1, 4 and 9 chats, quiet, busy and scrolling, against the mock; results in perf/
 ```
 
-The e2e and soak scripts use `playwright-core` with an installed Chrome. Set `CHROME_PATH` if yours isn't at `/usr/local/bin/google-chrome`.
+The e2e, soak and perf scripts use `playwright-core` with an installed Chrome. Set `CHROME_PATH` if yours isn't at `/usr/local/bin/google-chrome`.
 
 ## Configuration reference
 
@@ -227,7 +229,7 @@ src/
   components/       chat log, composer, bottom bar and view switch, panes and channel picker, dialogs, gecko art
 src-tauri/          Rust shell: data folder, settings file, credential store, updater
 logger/             chat logger (history server)
-scripts/            mock Twitch, end-to-end run, soak test, portable packaging
+scripts/            mock Twitch, end-to-end run, soak and speed tests, portable packaging
 ```
 
 ## Troubleshooting

@@ -25,6 +25,8 @@ export interface RowPrefs {
   emoteAnimation: EmoteAnimation;
   /** Deleted messages stay readable (faded, crossed out) instead of being replaced by a note. */
   showDeleted: boolean;
+  /** Tint every second row. */
+  zebra: boolean;
 }
 
 const formatters = {
@@ -155,6 +157,7 @@ function MessageRowInner({
       <div
         className={cn(
           "chat-row flex items-center gap-2 px-3 py-1.5 text-[0.86em]",
+          prefs.zebra && "chat-row-zebra",
           warn ? "text-warn" : message.tone === "success" ? "text-accent-text" : "text-muted-foreground",
         )}
       >
@@ -168,7 +171,7 @@ function MessageRowInner({
 
   if (message.kind === "notice") {
     return (
-      <div className="chat-row px-3 py-[3px] leading-[1.55] text-muted-foreground italic">
+      <div className={cn("chat-row px-3 py-[3px] leading-[1.55] text-muted-foreground italic", prefs.zebra && "chat-row-zebra")}>
         {time}
         <Info className="mr-1 inline size-3.5 -translate-y-px text-accent-text" />
         {message.text}
@@ -214,6 +217,7 @@ function MessageRowInner({
     <div
       className={cn(
         "chat-row chat-hang group relative py-1 pr-3 leading-[1.6] break-words [overflow-wrap:anywhere]",
+        prefs.zebra && "chat-row-zebra",
         replyable && "pr-8",
         message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--mention)]",
         message.highlighted && !message.mention && "bg-mention-bg shadow-[inset_3px_0_0_var(--zc-accent-2)]",

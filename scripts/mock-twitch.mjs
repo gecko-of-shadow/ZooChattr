@@ -7,6 +7,7 @@
 // matters to ZooChattr: one command per frame, no echo to the sending connection, USERSTATE
 // after a send, NOTICE on failures, RECONNECT/drops on demand. It also stands in for the
 // history server (logger/): GET /api/v2/recent-messages/<login> with READ_TOKEN.
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { WebSocketServer } from "ws";
 
@@ -108,6 +109,8 @@ function recentMessages(res, login, url, bearer) {
 
 const emoteSvg = (name) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 28"><rect width="56" height="28" rx="6" fill="#2b4a2e"/><text x="28" y="18" font-size="9" text-anchor="middle" fill="#c8ffa6" font-family="sans-serif">${name.slice(0, 9)}</text></svg>`;
+/** Asked for again each time by default, so a test sees every request. The real picture servers let them be cached. */
+const pictureCache = process.env.MOCK_CACHE_PICTURES === "1" ? "max-age=86400" : "no-store";
 const emoteBase = (provider, name) => `http://127.0.0.1:${HTTP_PORT}/emote/${encodeURIComponent(name)}/${provider}`;
 
 // Channel sets are keyed by the mock room id of the channel (see roomId()).
@@ -186,7 +189,7 @@ const httpServer = http.createServer(async (req, res) => {
     if (url.pathname.startsWith("/emote/")) {
       // Any path under /emote/<name>/... draws a little badge with the name, whatever the file extension.
       const name = decodeURIComponent(url.pathname.split("/")[2] ?? "?");
-      res.writeHead(200, { "content-type": "image/svg+xml", "access-control-allow-origin": "*", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "image/svg+xml", "access-control-allow-origin": "*", "cache-control": pictureCache });
       return res.end(emoteSvg(name));
     }
     if ((m = url.pathname.match(/^\/api\/v2\/recent-messages\/([A-Za-z0-9_]{1,25})$/))) return recentMessages(res, m[1], url, bearer);
@@ -469,9 +472,17 @@ function privmsgLine(channel, user, text, extra = {}) {
   const tags = {
     "badge-info": "",
     badges: user.badges ?? "",
+    "client-nonce": randomBytes(16).toString("hex"),
     color: user.color ?? "",
     "display-name": user.displayName,
     emotes: kappaTag(text),
+    // Tags the app doesn't use, so a line is as long as Twitch's own.
+    flags: "",
+    mod: 0,
+    "returning-chatter": 0,
+    subscriber: 0,
+    turbo: 0,
+    "user-type": "",
     id: `mock-${runId}-${++msgCounter}`,
     "room-id": roomId(channel),
     "tmi-sent-ts": Date.now(),

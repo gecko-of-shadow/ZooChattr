@@ -45,3 +45,6 @@ soak/
 # Verification runs from .claude/skills/verify-zoochattr. The handover
 # proof snapshot lives in that skill folder; later runs stay untracked.
 verification-evidence/
+
+# Speed test results and the mock build they run on (scripts/perf.mjs)
+perf/

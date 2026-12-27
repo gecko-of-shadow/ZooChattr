@@ -2,7 +2,7 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
-## [Unreleased]
+## [0.7.15] - 2026-12-27
 
 ### Added
 
@@ -12,6 +12,8 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 
 - Spell check uses Windows' own spell checker, offline. ZooChattr only asks it to check and suggest: it never adds words to the Windows dictionary and never corrects anything by itself.
 - Spell check leaves more chat words alone: words that three or more chatters used in the last 48 hours, emotes and chatters of all your channels, channel names, stretched words (noooo) and names in lowercase (chinese). "dont" is still underlined, with "don't" first.
+- Busy chats use less processor time, and scrolling up in one is smoother. A new line no longer makes the browser check every other line in the chat.
+- Chat kept in memory takes much less room. Each line used to hold on to everything Twitch sent along with it.
 
 ### Fixed
 
@@ -205,7 +207,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - The unused `next-themes` dependency.
 - `export` on helpers that were only used in their own file (spell ranking data, grid-slot sanitizers, color hashing, history boundary prefix, fuzzy score and similar).
 
-[Unreleased]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.14...HEAD
+[0.7.15]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.14...v0.7.15
 [0.7.14]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.13...v0.7.14
 [0.7.13]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.12...v0.7.13
 [0.7.12]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.11...v0.7.12

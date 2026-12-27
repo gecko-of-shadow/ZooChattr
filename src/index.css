@@ -751,15 +751,10 @@
   font-size: var(--chat-font);
   overflow-anchor: none;
 }
+/* `contain` keeps a new line from laying out, styling or painting the lines around it. Two things are left out on purpose,
+   because each made a busy chat much slower: `content-visibility: auto`, and a rule here that counts rows (:nth-child,
+   :nth-last-child), which makes the browser look at every row in the log again for each new line. */
 .chat-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 1.75em;
-}
-/* The newest rows are always laid out at their real height. A new row that only has the guessed height above
-   makes the log stop short of the bottom, and a tall row (big emotes) is then cut off by the bottom edge.
-   `contain` keeps what `auto` gives a row that is on screen, so these rows look the same as all the others. */
-.chat-row:nth-last-child(-n + 12) {
-  content-visibility: visible;
   contain: layout style paint;
 }
 /* Hanging indent: a long message wraps in under its own first line, not back to the timestamp, so each message reads
@@ -820,7 +815,8 @@ html[data-skin="highcontrast"] .chat-row.chat-row-deleted {
 }
 /* In a layer so mention, highlighted and event row backgrounds (utility classes) still win over the stripe. */
 @layer components {
-  .chat-log[data-zebra="true"] .chat-row:nth-child(even) {
+  /* The class is only there while stripes are on: counting rows costs time (see .chat-row). */
+  .chat-log .chat-row.chat-row-zebra:nth-child(even) {
     background-color: color-mix(in srgb, var(--zc-text) 4%, transparent);
   }
   /* The row under the pointer gets a faint tint, so the Reply arrow on the right clearly belongs to it. */
