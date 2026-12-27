@@ -1,5 +1,16 @@
 import { useLayoutEffect, useState, type DependencyList, type RefObject } from "react";
 
+/** What stays free above the strip, up to the top of the window: the window's own buttons are there. */
+const TOP = 42;
+
+interface AnchorBox {
+  left: number;
+  width: number;
+  bottom: number;
+  /** Free height above the anchor: a message box high up in the window leaves less of it. */
+  room: number;
+}
+
 /**
  * Where to draw a strip just above `anchorRef` (portaled so grid overflow can't clip it).
  * Re-measured on resize, on scroll, and when `deps` change.
@@ -7,8 +18,8 @@ import { useLayoutEffect, useState, type DependencyList, type RefObject } from "
 export function useAnchorAbove(
   anchorRef: RefObject<HTMLElement | null>,
   deps: DependencyList,
-): { left: number; width: number; bottom: number } | null {
-  const [box, setBox] = useState<{ left: number; width: number; bottom: number } | null>(null);
+): AnchorBox | null {
+  const [box, setBox] = useState<AnchorBox | null>(null);
 
   useLayoutEffect(() => {
     const el = anchorRef.current;
@@ -19,6 +30,7 @@ export function useAnchorAbove(
         left: rect.left,
         width: rect.width,
         bottom: Math.max(8, window.innerHeight - rect.top + 6),
+        room: Math.max(64, rect.top - TOP),
       });
     };
     place();

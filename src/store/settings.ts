@@ -70,11 +70,11 @@ export interface Settings {
   zebra: boolean;
   /** Closing the window hides ZooChattr in the system tray instead of quitting. */
   closeToTray: boolean;
-  /** Hide the bottom bar so the chat boxes fill the window (Ctrl+Shift+H, or the floating Show UI button). */
+  /** Hide the message box, the views and the gear (Ctrl+Shift+H, or the floating Show UI button). */
   chromeHidden: boolean;
   /**
    * Watch-only: hide composers, emote/send controls, and channel-switch confirms on every pane.
-   * Logs and channel headers stay so each pane is still identifiable.
+   * Logs and channel names stay so each pane is still identifiable.
    */
   readOnly: boolean;
   /** Start ZooChattr when Windows signs you in (portable: a Startup shortcut to this exe). */

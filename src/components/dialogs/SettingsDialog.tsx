@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   AppWindow,
   Check,
   Download,
@@ -15,7 +16,6 @@ import {
   Type,
   Upload,
   Volume2,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Mascot } from "@/components/mascots/Mascot";
@@ -1644,13 +1644,15 @@ const SHORTCUTS: [string, string][] = [
   ["Shift+Enter", "Don't send yet"],
   ["Ctrl+Enter", "Save a word list"],
   ["Ctrl+Shift+R", "Read only on / off"],
-  ["Ctrl+Shift+H", "Hide / show the bottom bar"],
-  ["⋯ on a pane header", "Pick or add a channel for that pane"],
+  ["Ctrl+Shift+H", "Hide / show the message box, views and gear"],
+  ["⋯ beside a chat's name", "Pick or add a channel for that pane"],
   ["Menu key / Shift+F10", "Channel menu (in the channel picker)"],
-  ["Drag a header", "Swap grid panes"],
-  ["Double-click a header", "Open the chat alone"],
-  ["Right-click a header or picker row", "Channel menu"],
+  ["Drag a chat's picture", "Swap grid panes"],
+  ["Double-click a chat's picture", "Open the chat alone"],
+  ["Right-click a chat's name or picker row", "Channel menu"],
   ["Right-click an emote", "Favourite it (emote panel)"],
+  ["Drag the window's top edge", "Move the window"],
+  ["Double-click the window's top edge", "Maximize / restore"],
 ];
 
 function ShortcutsReference() {
@@ -1673,7 +1675,7 @@ function ShortcutsReference() {
 
 /**
  * Settings as a panel inside the main window (Bran's choice): search on top, the 7 sections with counts on the
- * left, the section on the right. Opens from the gear and from the tray's Settings…; Esc or ✕ closes it.
+ * left, the section on the right. Opens from the gear and from the tray's Settings…; Esc or ← closes it.
  */
 export function SettingsDialog() {
   const open = useUi((s) => s.settingsOpen);
@@ -1692,7 +1694,7 @@ export function SettingsDialog() {
     setSearchQuery("");
     if (!wasOpen.current) return;
     wasOpen.current = false;
-    // Closed from inside the panel (Esc or ✕): focus was lost with it, so it goes back to the gear.
+    // Closed from inside the panel (Esc or ←): focus was lost with it, so it goes back to the gear.
     if (document.activeElement === document.body || document.activeElement === null) {
       document.querySelector<HTMLButtonElement>("[data-testid='settings-gear']")?.focus();
     }
@@ -1721,11 +1723,16 @@ export function SettingsDialog() {
       aria-modal="false"
       aria-label="Settings"
       data-testid="settings-panel"
-      className="absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-surface lg:w-[min(64rem,66%)]"
+      className="zc-settings absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-surface lg:w-[min(64rem,66%)]"
     >
-      <header className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2">
+      <header className="zc-clear-corner flex shrink-0 items-center gap-3 border-b border-border py-2 pl-2 select-none" data-window-handle>
+        {/* The window's own ✕ is in the right corner, so this is a "←" on the left, like the channel picker's. */}
+        <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Close settings" title="Close (Esc)">
+          <ArrowLeft className="size-4" />
+        </Button>
         <h2 className="w-40 shrink-0 text-lg font-semibold max-md:hidden">Settings</h2>
-        <div className="relative min-w-0 flex-1">
+        {/* The rest of this header moves the window, so the box leaves some of it, in small windows too. */}
+        <div className="relative mr-10 max-w-88 min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             autoFocus
@@ -1737,9 +1744,6 @@ export function SettingsDialog() {
             className="h-9 pl-8"
           />
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Close settings" title="Close (Esc)">
-          <X className="size-4" />
-        </Button>
       </header>
       <div className="flex min-h-0 flex-1 max-md:flex-col">
         <nav aria-label="Settings sections" className="flex shrink-0 flex-col border-border max-md:border-b md:w-60 md:border-r">

@@ -4,6 +4,6 @@ export function focusMessageBox(channel: string): void {
     document.querySelector<HTMLElement>(`[data-composer="${CSS.escape(channel)}"]`) ??
     // With "Confirm channel before typing" the box shows its "chat in #channel" button instead of the input.
     document.querySelector<HTMLElement>("[data-testid='channel-switch-unlock']") ??
-    document.querySelector<HTMLElement>("[data-testid='bottom-bar'] [role='radio'][aria-checked='true']");
+    document.querySelector<HTMLElement>("[data-testid='bottom-bar-left'] [role='radio'][aria-checked='true']");
   box?.focus();
 }

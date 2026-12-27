@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRID_GAP, layoutViewGrid, VIEW_MIN_HEIGHT, VIEW_SIZES, viewForSlots } from "./gridLayout";
+import { layoutViewGrid, linesFit, nameFits, VIEW_MIN_HEIGHT, VIEW_SIZES, viewForSlots, wholeSwitchFits } from "./gridLayout";
 
 describe("view switch sizes", () => {
   it("offers 1, 2, 3, 4, 6 and 9", () => {
@@ -28,10 +28,10 @@ describe("layoutViewGrid", () => {
     expect(at(9)).toMatchObject({ columns: 3, rows: 3 });
   });
 
-  it("fills the area height exactly, 6px gaps included", () => {
-    expect(layoutViewGrid(4, 1600, 906).cellHeight).toBe(450);
-    expect(layoutViewGrid(9, 1600, 912).cellHeight).toBe(300);
-    expect(GRID_GAP).toBe(6);
+  it("fills the area height: the panes touch, with no gap between them", () => {
+    expect(layoutViewGrid(4, 1600, 900).cellHeight).toBe(450);
+    expect(layoutViewGrid(9, 1600, 900).cellHeight).toBe(300);
+    expect(layoutViewGrid(9, 1600, 902).cellHeight).toBe(300);
   });
 
   it("keeps every pane in a narrow window: fewer columns, then scroll", () => {
@@ -45,5 +45,47 @@ describe("layoutViewGrid", () => {
 
   it("never squeezes a pane below the minimum height", () => {
     expect(layoutViewGrid(9, 1600, 200).cellHeight).toBe(VIEW_MIN_HEIGHT);
+  });
+});
+
+describe("names under the chats", () => {
+  it("need chats at least 270 px wide", () => {
+    expect(linesFit(3, 810, 700)).toBe(true);
+    expect(linesFit(3, 809, 700)).toBe(false);
+    expect(linesFit(6, 810, 700)).toBe(true);
+    expect(linesFit(2, 540, 700)).toBe(true);
+  });
+
+  it("need a wider window with one chat: there's no chat beside it whose line the message box could take too", () => {
+    expect(linesFit(1, 560, 700)).toBe(true);
+    expect(linesFit(1, 559, 700)).toBe(false);
+  });
+
+  it("go back to headers when the chats get so low that they scroll", () => {
+    expect(linesFit(4, 1280, 2 * VIEW_MIN_HEIGHT)).toBe(true);
+    expect(linesFit(4, 1280, 2 * VIEW_MIN_HEIGHT - 1)).toBe(false);
+    expect(linesFit(9, 1280, 2 * VIEW_MIN_HEIGHT)).toBe(false);
+  });
+
+  it("show the whole view switch only where the first chat has room for it", () => {
+    expect(wholeSwitchFits(1, 740)).toBe(true);
+    expect(wholeSwitchFits(1, 739)).toBe(false);
+    expect(wholeSwitchFits(2, 1200)).toBe(true);
+    expect(wholeSwitchFits(2, 1199)).toBe(false);
+    expect(wholeSwitchFits(4, 1200)).toBe(true);
+    expect(wholeSwitchFits(9, 1799)).toBe(false);
+  });
+
+  it("keep the chat's name beside the message box in wide panes, and wider ones beside the views", () => {
+    expect(nameFits(2, 1282, 1)).toBe(true);
+    expect(nameFits(2, 1280, 1)).toBe(false);
+    expect(nameFits(2, 1728, 0)).toBe(false);
+    expect(nameFits(2, 1730, 0)).toBe(true);
+    expect(nameFits(1, 864, 0)).toBe(false);
+    expect(nameFits(1, 865, 0)).toBe(true);
+    // The views are in the bottom row.
+    expect(nameFits(4, 1400, 0)).toBe(true);
+    expect(nameFits(4, 1400, 2)).toBe(false);
+    expect(nameFits(4, 1400, 3)).toBe(true);
   });
 });

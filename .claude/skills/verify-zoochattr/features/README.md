@@ -42,7 +42,7 @@ This directory is the maintained source for verifying ZooChattr's user-facing be
 - [Mentions](./mentions.md)
 - [Spell check](./spell-check.md)
 - [Quick switch](./quick-switch.md)
-- [Read only and hide the strip](./read-only-and-hide-ui.md)
+- [Read only and hide the UI](./read-only-and-hide-ui.md)
 - [Per channel](./per-channel.md)
 - [Chat history on this PC](./chat-history.md)
 - [History server](./history-server.md)

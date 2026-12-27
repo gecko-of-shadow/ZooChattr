@@ -110,8 +110,13 @@ while (Date.now() - started < minutes * 60_000) {
   );
   if (sample % 15 === 0) await page.screenshot({ path: path.join(outDir, `soak-${sample}m.png`) });
   // Flip views now and then, like a person would.
-  if (sample % 10 === 5) await page.getByTestId("view-1").click().catch(() => {});
-  if (sample % 10 === 0) await page.getByTestId(`view-${gridView}`).click().catch(() => {});
+  const flip = sample % 10 === 5 ? 1 : sample % 10 === 0 ? gridView : null;
+  if (flip !== null) {
+    // In narrow chats the switch only shows its current number until you point at it.
+    await page.getByTestId("bottom-bar-left").getByRole("radiogroup").hover().catch(() => {});
+    await page.getByTestId(`view-${flip}`).click().catch(() => {});
+    await page.mouse.move(400, 300);
+  }
 }
 
 await page.screenshot({ path: path.join(outDir, "soak-final.png") });

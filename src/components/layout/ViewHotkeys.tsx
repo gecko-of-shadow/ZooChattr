@@ -83,8 +83,8 @@ export function ViewHotkeys() {
               ? "Read only on: message box hidden"
               : "Read only off"
             : on
-              ? "Bottom bar hidden. Ctrl+Shift+H shows it again"
-              : "Bottom bar shown";
+              ? "Message box, views and gear hidden. Ctrl+Shift+H shows them again"
+              : "Message box, views and gear shown";
         useUi.setState((u) => ({ liveMessage: text, liveNonce: u.liveNonce + 1 }));
         return;
       }

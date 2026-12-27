@@ -24,6 +24,13 @@ export function liveLabel(viewers: number | undefined): string {
   return viewers === undefined ? "offline" : `${viewerFormat.format(viewers)} watching`;
 }
 
+const shortFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+/** "40.3K" for a header with little room: the words are in its tooltip. */
+export function shortLiveLabel(viewers: number | undefined): string {
+  return viewers === undefined ? "offline" : shortFormat.format(viewers);
+}
+
 /** Only sets a new live map when something changed, so 100 avatars don't re-render every poll. */
 export function sameLive(a: Readonly<Record<string, number>> | null, b: Readonly<Record<string, number>>): boolean {
   if (!a) return false;

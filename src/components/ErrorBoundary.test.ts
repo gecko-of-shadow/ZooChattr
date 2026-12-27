@@ -55,7 +55,10 @@ describe("where the boundaries sit", () => {
   });
 
   it("keeps the gear out of the message box's boundary", () => {
-    expect(sources["/src/components/layout/BottomBar.tsx"]).toMatch(/<ErrorBoundary[^>]*>\s*<Composer/);
+    const box = sources["/src/components/layout/MovingBox.tsx"];
+    expect(box).toMatch(/<ErrorBoundary[\s\S]*<Composer[\s\S]*<\/ErrorBoundary>/);
+    expect(box).not.toContain("SettingsGear");
+    expect(view.indexOf("<LineControls")).toBeGreaterThan(view.indexOf("</ErrorBoundary>"));
   });
 
   it("gives every grid pane its own", () => {
@@ -64,5 +67,10 @@ describe("where the boundaries sit", () => {
 
   it("catches anything left at the top", () => {
     expect(sources["/src/main.tsx"]).toMatch(/<ErrorBoundary[\s\S]{0,200}<Root \/>/);
+  });
+
+  it("leaves the window's title bar out, so the window still closes when the app can't be drawn", () => {
+    const main = sources["/src/main.tsx"];
+    expect(main.indexOf("<WindowFrame")).toBeGreaterThan(main.indexOf("</ErrorBoundary>"));
   });
 });

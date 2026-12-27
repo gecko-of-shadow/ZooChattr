@@ -618,7 +618,7 @@ export function TtsEnableRow({ hasKey }: { hasKey: boolean }) {
       <Label htmlFor="pref-tts-on" className="flex flex-col items-start gap-0.5">
         <span className="text-sm">Read chat aloud</span>
         <span className="text-xs font-normal text-muted-foreground">
-          Then click the speaker on a chat’s header to read that chat. Only new messages are read, never history.
+          Then click the speaker beside a chat’s name to read that chat. Only new messages are read, never history.
         </span>
       </Label>
       <Switch

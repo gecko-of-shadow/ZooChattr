@@ -14,7 +14,7 @@ export function TtsToggle({ login, name }: { login: string; name: string }) {
     <Button
       variant="ghost"
       size="icon-xs"
-      className={cn("relative shrink-0 focus-visible:z-10", on ? "text-accent-2" : "text-muted-foreground")}
+      className={cn("zc-tts relative shrink-0 focus-visible:z-10", on ? "text-accent-2" : "text-muted-foreground")}
       onClick={() => chat.toggleTtsChannel(login)}
       aria-pressed={on}
       aria-label={on ? `Stop reading #${name} aloud` : `Read #${name} aloud`}

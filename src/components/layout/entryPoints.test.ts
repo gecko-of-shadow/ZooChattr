@@ -20,8 +20,9 @@ describe("no top bar", () => {
     expect(files.some((f) => f.name === "components/layout/ChannelStrip.tsx")).toBe(false);
   });
 
-  it("the app shell renders the bottom bar and nothing of the old strip", () => {
+  it("the app shell renders the bottom line (or a small window's bar) and nothing of the old strip", () => {
     const app = files.find((f) => f.name === "App.tsx")!.text;
+    expect(app).toContain("<LineControls");
     expect(app).toContain("<BottomBar");
     expect(app).not.toMatch(/<Composer|<LoginPrompt|<ViewSwitch/);
   });

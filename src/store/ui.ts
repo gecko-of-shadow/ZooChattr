@@ -31,7 +31,7 @@ interface UiState {
   insert: { text: string; channel: string; nonce: number } | null;
   /** Message the composer will send as a Twitch reply. Stays on its channel when you look at another chat. */
   replyTo: ReplyTarget | null;
-  /** Channel whose emote status is open (from a channel's right-click menu), under its picker row or pane header. */
+  /** Channel whose emote status is open (from a channel's right-click menu), at its picker row or its name. */
   emoteStatusFor: string | null;
   /** The pane whose channel picker is open: a grid pane's index, or "single" for view 1. One at a time. */
   pickerPane: PaneTarget | null;

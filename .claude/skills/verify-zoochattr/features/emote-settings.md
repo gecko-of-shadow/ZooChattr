@@ -14,7 +14,7 @@ Twitch emotes always show. 7TV, BetterTTV, and FrankerFaceZ can be switched off.
 
 - Gear → Emotes.
 - Or right-click a joined channel → Emote status….
-- Provider failures also put a warning on the pane header.
+- Provider failures also put a warning beside the chat's name.
 
 ## Driving it with verify-zoochattr
 
@@ -33,4 +33,4 @@ Preconditions:
 
 - "2×" search in Settings normalizes the multiply sign, so searching `2x` still finds the row. That is search, not the size change. Change the radio, then read `settings.json`.
 - Remember emotes caches lists in the webview (`localStorage` inside the webview profile under the data dir). Turning it off does not delete `settings.json`.
-- A pane-header warning means a provider failed for that channel. On a healthy mock there is no warning. Do not treat a missing warning as a skipped check of the failure list.
+- A warning beside a chat's name means a provider failed for that channel. On a healthy mock there is no warning. Do not treat a missing warning as a skipped check of the failure list.

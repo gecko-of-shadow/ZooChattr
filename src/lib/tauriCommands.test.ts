@@ -36,6 +36,12 @@ describe("Tauri command permissions", () => {
     expect(main).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
     expect(settings).toEqual(expect.arrayContaining(["allow-tts-key-check", "allow-tts-key-clear", "allow-tts-key-saved", "allow-tts-speak"]));
   });
+
+  // The page draws the main window's title bar. These are Tauri's own commands, so they aren't among the ones above.
+  it("lets the main window move, minimize, maximize and close itself", () => {
+    const own = ["start-dragging", "minimize", "toggle-maximize", "close"].map((name) => `core:window:allow-${name}`);
+    expect(mainCapability.permissions).toEqual(expect.arrayContaining(own));
+  });
 });
 
 // A command that isn't async runs on the window's own thread: the window and tray freeze until it returns. Up to 0.7.12

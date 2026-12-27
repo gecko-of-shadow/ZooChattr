@@ -17,12 +17,8 @@ function useCountdown(targetMs: number | null): number {
   return targetMs === null ? 0 : Math.max(0, Math.ceil((targetMs - now) / 1000));
 }
 
-/**
- * Connection status as a small dot next to the Settings gear, bottom right (not a button). The shape changes too, so it doesn't rely on
- * colour alone: a solid dot when live, an open ring while connecting, a closed ring when offline or the login is
- * rejected. The words are in the tooltip and for screen readers; the banner above the bottom bar has Retry now.
- */
-export function ConnectionDot() {
+/** The connection to Twitch in words. `more` also says why. */
+export function useConnection(): { label: string; more: string; tone: "ok" | "wait" | "bad" } {
   const read = useChat((s) => s.read);
   const auth = useChat((s) => s.auth);
   const retryAt = read.status === "reconnecting" && read.detail.retryInMs ? read.since + read.detail.retryInMs : null;
@@ -52,15 +48,25 @@ export function ConnectionDot() {
       label = "Connecting…";
       tone = "wait";
   }
+  return { label, more: read.detail.reason ? `${label} · ${read.detail.reason}` : label, tone };
+}
 
+/**
+ * Connection status as a small dot next to the Settings gear, bottom right (not a button). The shape changes too, so it doesn't rely on
+ * colour alone: a solid dot when live, an open ring while connecting, a closed ring when offline or the login is
+ * rejected. The words are in the tooltip and for screen readers; the banner under the chats has Retry now.
+ */
+export function ConnectionDot() {
+  const { label, more, tone } = useConnection();
+  const reconnecting = useChat((s) => s.read.status === "reconnecting");
   return (
     <span
       role="status"
-      title={read.detail.reason ? `${label} · ${read.detail.reason}` : label}
+      title={more}
       data-testid="connection-status"
       data-tone={tone}
-      // The same 32 px square as the gear beside it (easy to hover); no border or background, so it isn't a button.
-      className="grid size-8 shrink-0 cursor-default place-items-center"
+      // As high as the gear beside it (easy to hover); no border or background, so it isn't a button.
+      className="zc-connection grid h-8 w-6 shrink-0 cursor-default place-items-center"
     >
       <span
         aria-hidden
@@ -73,7 +79,7 @@ export function ConnectionDot() {
         )}
       />
       {/* No seconds here: a ticking countdown would be read out again every second. */}
-      <span className="sr-only">{tone === "wait" && read.status === "reconnecting" ? "Reconnecting" : label}</span>
+      <span className="sr-only">{reconnecting ? "Reconnecting" : label}</span>
     </span>
   );
 }

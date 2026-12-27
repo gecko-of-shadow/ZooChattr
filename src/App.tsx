@@ -9,6 +9,8 @@ import { BottomBar } from "@/components/layout/BottomBar";
 import { ConnectionBanner } from "@/components/layout/ChatHeader";
 import { QuickSwitcher } from "@/components/layout/QuickSwitcher";
 import { ViewHotkeys } from "@/components/layout/ViewHotkeys";
+import { MovingBox } from "@/components/layout/MovingBox";
+import { LineControls, useLineMarks, useOneLine } from "@/components/layout/OneLine";
 import { EmoteStatusPopover, EmptySingleView, FocusedView, GridView } from "@/components/layout/Views";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -17,6 +19,7 @@ import { setTrayStatus, windowSeen } from "@/lib/platform";
 import { applySkinToDocument } from "@/lib/themes";
 import { useRememberThemeForBoot, useResolvedSkin, useTheme } from "@/lib/useTheme";
 import { installUpdate } from "@/lib/updates";
+import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { closePicker, openSettings, useUi } from "@/store/ui";
 
@@ -30,11 +33,12 @@ function BootScreen() {
   );
 }
 
-/** Floating controls while the bottom bar is hidden (Ctrl+Shift+H). */
-function ChromeReveal() {
+/** Floating controls while the message box, views and gear are hidden (Ctrl+Shift+H). */
+function ChromeReveal({ line }: { line: boolean }) {
   const readOnly = useChat((s) => s.settings.readOnly);
   return (
-    <div className="absolute bottom-2 left-2 z-30 flex items-center gap-1.5">
+    // Names under the chats stay, so the buttons go above them.
+    <div className={cn("absolute left-2 z-30 flex items-center gap-1.5", line ? "bottom-10" : "bottom-2")}>
       <Button
         type="button"
         size="sm"
@@ -42,7 +46,7 @@ function ChromeReveal() {
         className="gap-1.5 border-border"
         data-testid="show-chrome"
         onClick={() => chat.updateSettings({ chromeHidden: false })}
-        title="Show the bottom bar (Ctrl+Shift+H)"
+        title="Show the message box, views and gear (Ctrl+Shift+H)"
       >
         <PanelBottomOpen className="size-3.5" />
         Show UI
@@ -73,12 +77,15 @@ function LiveRegion() {
 }
 
 export default function App() {
+  const line = useOneLine();
+  useLineMarks(line);
   const ready = useChat((s) => s.ready);
   const skin = useResolvedSkin();
   const mode = useChat((s) => s.settings.mode);
   const focused = useChat((s) => s.settings.focused);
   const gridSlots = useChat((s) => s.settings.gridSlots);
   const chromeHidden = useChat((s) => s.settings.chromeHidden);
+  const readOnly = useChat((s) => s.settings.readOnly);
   const mentions = useChat((s) => Object.values(s.channels).reduce((sum, c) => sum + c.mentions, 0));
   // One shared message box: Single sends to its channel, the grid to the focused pane (only while it's on screen).
   const composerChannel = useChat((s) =>
@@ -175,9 +182,9 @@ export default function App() {
       ) : (
         <div className="relative flex h-full">
           <main className="relative flex min-w-0 flex-1 flex-col">
-            {/* Nothing above the panes. Settings opens as a panel over the right part of the chats, above the bottom bar. */}
+            {/* Nothing above the panes. Settings opens as a panel over the right part of the chats, above the bottom line. */}
             <div className="relative flex min-h-0 flex-1 flex-col">
-              {/* Settings and the bottom bar stay outside: they must still work when a chat can't be drawn. */}
+              {/* Settings, the views and the gear stay outside: they must still work when a chat can't be drawn. */}
               <ErrorBoundary
                 message="This chat can't be shown right now."
                 resetKey={`${mode}:${focused}`}
@@ -193,10 +200,11 @@ export default function App() {
                 )}
               </ErrorBoundary>
               <SettingsDialog />
-              {chromeHidden ? <ChromeReveal /> : null}
+              {chromeHidden ? <ChromeReveal line={line} /> : line ? <LineControls /> : null}
+              {!chromeHidden && composerChannel && (line || !readOnly) ? <MovingBox channel={composerChannel} line={line} /> : null}
             </div>
             {chromeHidden ? null : <ConnectionBanner />}
-            {chromeHidden ? null : <BottomBar channel={composerChannel} />}
+            {chromeHidden || line ? null : <BottomBar channel={composerChannel} />}
           </main>
           <LoginDialog />
           <QuitConfirmDialog />
@@ -206,7 +214,8 @@ export default function App() {
           <LiveRegion />
         </div>
       )}
-      <Toaster position="top-center" />
+      {/* The window's own buttons are at the top: notices start below them. */}
+      <Toaster position="top-center" offset={{ top: 40 }} mobileOffset={{ top: 40 }} />
     </>
   );
 }

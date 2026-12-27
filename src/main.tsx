@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { SettingsApp } from "./components/dialogs/SettingsApp";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { WindowFrame } from "./components/layout/WindowFrame";
 import { isTauri } from "./lib/platform";
 import "./index.css";
 
@@ -12,6 +13,12 @@ function isSettingsHost(): boolean {
   const hash = window.location.hash.replace(/^#/, "");
   return hash === "settings";
 }
+
+const wholeWindow = {
+  message: "ZooChattr hit a problem and couldn't draw this window.",
+  onRetry: () => window.location.reload(),
+  retryLabel: "Reload",
+};
 
 function Root() {
   const [role, setRole] = useState<"loading" | "main" | "settings">(() =>
@@ -43,12 +50,21 @@ function Root() {
   if (role === "loading") {
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Starting…</div>;
   }
-  return role === "settings" ? <SettingsApp /> : <App />;
+  if (role === "settings") return <SettingsApp />;
+  return (
+    <>
+      <ErrorBoundary {...wholeWindow}>
+        <App />
+      </ErrorBoundary>
+      {/* Beside the app: the window still closes, minimizes and moves when the app can't be drawn. */}
+      <WindowFrame />
+    </>
+  );
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <ErrorBoundary message="ZooChattr hit a problem and couldn't draw this window." onRetry={() => window.location.reload()} retryLabel="Reload">
+    <ErrorBoundary {...wholeWindow}>
       <Root />
     </ErrorBoundary>
   </React.StrictMode>,

@@ -300,6 +300,8 @@ export function EmotePicker({ channel, emotes, index, onPick, returnFocus, compa
         align="end"
         side="top"
         sideOffset={6}
+        // The window's own buttons lie over the top: the menu ends below them.
+        collisionPadding={{ top: 36, left: 5, right: 5, bottom: 5 }}
         finalFocus={returnFocus}
         className="w-[min(92vw,22.5rem)] gap-0 overflow-hidden rounded-lg border border-border bg-surface p-0 shadow-none ring-0"
         data-testid="emote-picker"
@@ -357,7 +359,7 @@ export function EmotePicker({ channel, emotes, index, onPick, returnFocus, compa
           id={panelId}
           role="tabpanel"
           aria-label={typed ? "Search results" : (TABS.find((t) => t.id === tab)?.name ?? TABS.find((t) => t.id === tab)?.label)}
-          className="zoo-scroll max-h-72 min-h-24 overflow-y-auto overscroll-contain p-2"
+          className="zoo-scroll max-h-[min(18rem,calc(var(--available-height)-8.5rem))] min-h-24 overflow-y-auto overscroll-contain p-2"
         >
           {tabEmotes.length === 0 ? (
             <p className="px-1 py-6 text-center text-xs text-muted-foreground">{emptyText}</p>

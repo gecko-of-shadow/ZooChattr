@@ -5,7 +5,7 @@ description: "Drive ZooChattr, the Tauri 2 desktop Twitch chat window, the way a
 
 # Verify ZooChattr
 
-ZooChattr is a Windows desktop app (Tauri 2 webview + React). The user touches one main window: a top strip of channel avatars, a grid or a single chat, a message box, and Settings inside that same window. There is no router. A second surface, `npm run dev`, is the same React UI in a browser and does not write `settings.json`. The Cloudflare worker in `logger/` is a separate app; this skill only drives the History server fields inside ZooChattr.
+ZooChattr is a Windows desktop app (Tauri 2 webview + React). The user touches one main window without a Windows title bar: a grid or a single chat, one line at the bottom with the chats' names, the message box, the view switch and the gear, and Settings inside that same window. There is no router. A second surface, `npm run dev`, is the same React UI in a browser and does not write `settings.json`. The Cloudflare worker in `logger/` is a separate app; this skill only drives the History server fields inside ZooChattr.
 
 The harness is `verify.mjs` in this folder. It is executable. From the repo root:
 
@@ -98,18 +98,20 @@ Stable handles used across the map:
 | Add box | label `Channel name or twitch.tv link`, button `Join channel` |
 | Add tile | button `Add a channel`, test id `add-channel-tile` |
 | Avatar | attribute `data-drag-channel=<login>` |
-| View 1 / 2 / 3 / 4 / 6 / 9 | test id `view-1` … `view-9`, or radio name `4 chats, 2 by 2` |
+| View 1 / 2 / 3 / 4 / 6 / 9 | test id `view-1` … `view-9`, or radio name `4 chats, 2 by 2`. In narrow chats only the current number shows: `browser hover` it first, then click another |
 | Gear | test id `settings-gear`, button `Settings` |
 | Settings panel | test id `settings-panel`, dialog name `Settings` |
 | Settings section | button inside navigation `Settings sections` |
 | Settings search | label `Search settings`, test id `settings-search` |
 | Message box | label `Message #<channel>` |
 | Confirm send target | test id `channel-switch-unlock`, button `chat in #<channel>` |
+| Log in, beside the focused chat's name | test id `login-prompt`, button `Log in to chat` |
 | Send | button `Send` (or `Squawk` / `Bloop` / `Trumpet` on animal themes) |
 | Connection | test id `connection-status` (`Connected · anonymous` or `Connected · <login>`) |
 | Emote menu | button `Emote menu`, test id `emote-picker-button` |
 | Quick switch | dialog `Switch channel`, test id `quick-switch-dialog`; the text box is test id `quick-switch` and label `Channel search` (Ctrl+K) |
-| Show the top strip | test id `show-chrome`, button `Show UI` |
+| Show the message box, views and gear again | test id `show-chrome`, button `Show UI` |
+| The window's own title bar and buttons, at the top edge | test ids `window-strip` and `window-buttons`: `browser hover --testid window-strip` brings them up |
 
 `side-effect` copies `settings.json` from the data directory into the evidence directory and prints `channels`. On the stand-in it copies `localStorage` instead and says so. It refuses to write the copy if the text looks like an access token.
 

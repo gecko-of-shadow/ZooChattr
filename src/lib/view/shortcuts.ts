@@ -16,7 +16,7 @@ export interface ShortcutEvent {
   altKey: boolean;
 }
 
-/** Keyboard shortcuts for grid / single view, read only and hiding the top strip. Ctrl and Cmd are the same. */
+/** Keyboard shortcuts for grid / single view, read only and hiding the message box, views and gear. Ctrl and Cmd are the same. */
 export function viewShortcut(event: ShortcutEvent): ViewShortcut | null {
   const mod = event.ctrlKey || event.metaKey;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
