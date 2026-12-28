@@ -24,11 +24,13 @@ Read [FEATURE-MAP.md](FEATURE-MAP.md) before picking a feature, then follow that
 
 Default surface is the real desktop window (`VERIFY_SURFACE=desktop`). It starts from an empty data directory.
 
+On Windows the window opens on a desktop of its own that is never shown. Nothing comes up on the owner's screen, and their mouse and keyboard stay theirs. It is still the real window, and screenshots work as usual. `launch --visible` opens it on their screen: use that only when the owner asks to see it. Do not start the app another way, such as `npm run tauri:mock`, because that opens a window on their screen too.
+
 Preconditions on either OS:
 
 - Repo root, dependencies installed (`npm ci`), and the Rust toolchain that Tauri needs.
-- A debug shell in `src-tauri/target/debug/zoochattr` (`.exe` on Windows), compiled by `tauri dev` with the dev URL `http://127.0.0.1:17420`. Do not make it with `cargo build` or `npm run build:portable`: a release binary loads embedded files and will not attach to the mock dev server. `launch` compiles it. On Windows that covers changed Rust code too. On Linux it happens only when the binary is missing. The first time takes minutes.
-- On Windows a very long path to the repo can stop the compile (`LNK1104: cannot open file`). Set `CARGO_TARGET_DIR` to a short folder before `launch`.
+- A debug shell in `src-tauri/target/debug/zoochattr` (`.exe` on Windows), compiled by `tauri dev` with the dev URL `http://127.0.0.1:17420`. Do not make it with `cargo build` or `npm run build:portable`: a release binary loads embedded files and will not attach to the mock dev server. `launch` compiles it. On Windows that covers changed Rust code too. On Linux it happens only when the binary is missing. The first time takes minutes: run `launch` in the background, or allow it 10 minutes. If it was cut off, run `cleanup` and then `launch` again.
+- On Windows the compile stops when the path to the repo is longer than about 100 characters (`LNK1104: cannot open file`). Then set `CARGO_TARGET_DIR` to a short folder, such as `%TEMP%\zoochattr-target`, in every shell that runs `launch`. The debug shell lands there instead.
 - Ports `17420`, `17422`, `17423` free. Linux also needs `4444` and `4445`. Windows also needs `9222`. If one is taken, launch fails and does not kill the occupant.
 - Leave any ZooChattr the owner already has running. Do not quit it. `launch` sets `ZOOCHATTR_VERIFY=1`, which does not take the production single-instance key (`com.geckoofshadow.zoochattr` / the Windows mutex `{bundle-id}-sim`). On Linux a verify copy uses D-Bus name `com.geckoofshadow.zoochattr.verify`. On Windows this plugin cannot rename that mutex, so verify mode does not load the plugin and never focuses the owner's window. The verify window title is `ZooChattr verify`. Doctor lists any other `zoochattr` / `ZooChattr.exe` and does not signal it.
 
@@ -40,7 +42,8 @@ What launch starts, in order:
 
 Windows desktop:
 
-- The Tauri CLI with `src-tauri/tauri.mock.conf.json`, which is what `npm run tauri:mock` runs. It starts Vite on port 17420 and opens the WebView2 window.
+- The Tauri CLI with `src-tauri/tauri.mock.conf.json`, as `npm run tauri:mock` runs it, but with `--no-watch`: changed Rust code needs a new launch. It starts Vite on port 17420 and opens the WebView2 window.
+- `scripts/hidden-desktop.ps1` puts all of that on the hidden desktop and ends it together with the harness, even if the harness crashes. A hidden run that gets no command for two hours ends itself. That desktop has no taskbar, so there is no tray icon.
 - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 --mute-audio`.
 - Playwright attaches with `connectOverCDP` to that WebView2 page. Do not also open Chrome.
 
@@ -77,7 +80,7 @@ Run this first whenever something looks wrong. It does not click, type, or save 
 node .claude/skills/verify-zoochattr/scripts/verify.mjs doctor
 ```
 
-Exit code 0 and `"worthDriving": true` means: the processes this launch started are alive, mock port 17423 accepts connections, the dev server returns a status below 500, the page can be read, and (Linux desktop) the ZooChattr window is on screen. It rewrites `doctor.json` in the evidence directory. `panes` says what the page shows: `empty` counts the panes with "Pick a channel", and `chats` names the open chats. `"settingsJson": false` is expected before the first preference change. `"standIn": true` means do not claim the desktop shell was checked.
+Exit code 0 and `"worthDriving": true` means: the processes this launch started are alive, mock port 17423 accepts connections, the dev server returns a status below 500, the page can be read, and (Linux desktop) the ZooChattr window is on screen. It rewrites `doctor.json` in the evidence directory. `panes` says what the page shows: `empty` counts the panes with "Pick a channel", and `chats` names the open chats. `"onScreen": false` is normal on Windows: the window is on the hidden desktop. `"settingsJson": false` is expected before the first preference change. `"standIn": true` means do not claim the desktop shell was checked.
 
 If `worthDriving` is false, stop. Do not point the recipe at a different app to make it pass.
 
@@ -109,7 +112,7 @@ node .claude/skills/verify-zoochattr/scripts/verify.mjs side-effect
 - `click` and `hover` move the pointer to the target first, as a person does. There is no drag and no double-click.
 - Switches in Settings: use `--role switch --name "<start of the label>"`. Their `pref-…` ids are on a hidden checkbox that takes no click. Text boxes in Settings can be found by id.
 - There is no `eval` and no command that calls Zustand or Tauri `invoke` for you.
-- The window is a real one on the desktop, so a person's mouse that moves over it takes the pointer away from the page. If something that shows only while you point at it is gone, run `hover` again.
+- When the window is on screen (`--visible`, or Linux), a person's mouse that moves over it takes the pointer away from the page. If something that shows only while you point at it is gone, run `hover` again.
 - A toast lies over the top left of Settings for some seconds. If a click there times out, run it again.
 
 `browser resize` gives the page another size; without numbers it gets the window's own size back. Use it before a recipe, because the page can be smaller than the window: Windows' text size enlarges the page, and a narrow page has fewer columns and folds some buttons away. The recipes are written for 1180 × 760. It works on Windows and on the stand-in. On Linux the window keeps its size.
@@ -139,7 +142,7 @@ Stable handles used across the map:
 | Show the message box, views and gear again | test id `show-chrome`, button `Show UI` |
 | The window's own title bar and buttons, at the top edge | test ids `window-strip` and `window-buttons`: `browser hover --testid window-strip` brings them up |
 
-`side-effect` copies `settings.json` from the data directory into the evidence directory and prints `channels`. On the stand-in it copies `localStorage` instead and says so. It refuses to write the copy if the text looks like an access token.
+`side-effect` copies `settings.json` from the data directory into the evidence directory. It prints the saved values under `settings` and the names of the chat history files. On the stand-in it copies `localStorage` instead and says so. It refuses to write the copy if the text looks like an access token.
 
 ## Evidence
 
@@ -152,6 +155,7 @@ Every run writes to `verification-evidence/<runId>/` in the repo. That directory
 | `launch-page.png` | webview pixels at ready |
 | `doctor.json` | last doctor |
 | `run.json` | run id, data dir, drive backend |
+| `launch-error.txt`, `logs/` | after a failed launch: the reason, and the whole logs of what it started |
 | `settings.json` | copy taken by `side-effect` after a real preference change |
 | `downloads/` | files that the app saved, such as a backup |
 | paths passed to `--out` | screenshots and aria snapshots |
@@ -182,7 +186,7 @@ Confirm the evidence directory still exists after cleanup before calling the run
 
 ## Helpers
 
-The only helper is `.claude/skills/verify-zoochattr/scripts/verify.mjs` (shebang `node`, mode `+x`). Invoke it as shown above. `launch` prints JSON with `evidenceDir`, `dataDir`, `drive`, and `daemonPid`. Exit code 1 means the step failed; the reason is on stderr and, for launch, in `verification-evidence/<runId>/launch-error.txt`. The running daemon keeps the code it started with: after a change to `verify.mjs`, run `cleanup` and `launch` again.
+The only helper that you call is `.claude/skills/verify-zoochattr/scripts/verify.mjs` (shebang `node`, mode `+x`). Invoke it as shown above. `hidden-desktop.ps1` beside it is for `launch`. `launch` prints JSON with `evidenceDir`, `dataDir`, `drive`, and `daemonPid`. Exit code 1 means the step failed; the reason is on stderr and, for launch, in `verification-evidence/<runId>/launch-error.txt`. The running daemon keeps the code it started with: after a change to `verify.mjs` or to Rust code, run `cleanup` and `launch` again.
 
 ## Keeping the map honest
 

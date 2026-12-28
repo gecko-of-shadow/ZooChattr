@@ -33,6 +33,8 @@ const REPO = repoRoot();
 const POINTER_DIR = path.join(os.tmpdir(), "zoochattr-verify");
 const POINTER = path.join(POINTER_DIR, "current.json");
 const VERIFY_WINDOW_TITLE = "ZooChattr verify";
+/** Nobody sees a hidden window, so nobody would notice a forgotten one either. */
+const FORGOTTEN_AFTER_MS = 2 * 60 * 60 * 1000;
 
 /** True when `candidate` is a directory inside `root`, not the root itself and not a sibling prefix. */
 export function isInsideRoot(candidate, root, pathApi = path) {
@@ -123,7 +125,7 @@ async function httpOk(url, timeoutMs, child) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (child && child.exitCode !== null) {
-      throw new Error(`${url} never answered: the process that starts it ended with code ${child.exitCode}. Read the logs folder in the run directory.`);
+      throw new Error(`${url} never answered: the process that starts it ended with code ${child.exitCode}. From its log:\n${logReason(child.logPath)}`);
     }
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
@@ -286,6 +288,23 @@ function logLine(rt, line) {
   fs.appendFileSync(path.join(rt.runtimeDir, "harness.log"), text);
 }
 
+/** The first error in a log, or else its last lines. Without colors and progress bars, and long lines are cut. */
+function logReason(file) {
+  const text = fs.readFileSync(file, "utf8").replace(/\x1b\[[\d;]*[A-Za-z]/g, "");
+  const lines = text.split(/[\r\n]+/).map((line) => line.replace(/^\s*Building \[.*?\] \d+\/\d+: \S*\s*/, "").trim()).filter(Boolean);
+  const first = lines.findIndex((line) => /^(error|thread .* panicked)/i.test(line));
+  return (first < 0 ? lines.slice(-12) : lines.slice(first, first + 12)).map((line) => `  ${line.slice(0, 300)}`).join("\n");
+}
+
+/**
+ * Windows: puts `command` on a desktop that is never shown, so that no window of a run comes up on the owner's screen.
+ * Everything it starts ends with this daemon, even if the daemon crashes.
+ */
+function onHiddenDesktop(rt, command) {
+  const script = path.join(SCRIPT_DIR, "hidden-desktop.ps1");
+  return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, `zoochattr-verify-${rt.runId}`, String(process.pid), ...command];
+}
+
 function spawnLogged(rt, name, cmd, args, env) {
   fs.mkdirSync(path.join(rt.runtimeDir, "logs"), { recursive: true });
   const logPath = path.join(rt.runtimeDir, "logs", `${name}.log`);
@@ -298,6 +317,7 @@ function spawnLogged(rt, name, cmd, args, env) {
     // The daemon has no console, so without this each of these opens one on the desktop.
     windowsHide: true,
   });
+  child.logPath = logPath;
   child.on("error", (err) => logLine(rt, `${name} failed to start: ${err.message}`));
   logLine(rt, `started ${name} pid ${child.pid}: ${cmd} ${args.join(" ")}`);
   rt.pids[name] = child.pid;
@@ -324,7 +344,7 @@ function surface() {
   return raw;
 }
 
-async function runDaemon() {
+async function runDaemon(visible) {
   const runId = nowId();
   const runtimeDir = path.join(POINTER_DIR, runId);
   const evidenceDir = path.join(REPO, "verification-evidence", runId);
@@ -338,6 +358,7 @@ async function runDaemon() {
     dataDir,
     pids: {},
     surface: surface(),
+    onScreen: surface() === "desktop" && (visible || process.platform !== "win32"),
     drive: null,
     ready: false,
     error: null,
@@ -355,6 +376,7 @@ async function runDaemon() {
     dataDir,
     daemonPid: process.pid,
     surface: rt.surface,
+    onScreen: rt.onScreen,
     version: version(),
     ready: false,
   };
@@ -362,7 +384,9 @@ async function runDaemon() {
   fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
   fs.writeFileSync(path.join(evidenceDir, "run.json"), JSON.stringify({ ...pointer, startedAt: new Date().toISOString() }, null, 2));
 
+  let lastUsed;
   const server = http.createServer(async (req, res) => {
+    lastUsed = Date.now();
     try {
       if (req.method === "GET" && req.url === "/health") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -404,16 +428,28 @@ async function runDaemon() {
     pointer.surface = rt.surface;
     fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
     fs.writeFileSync(path.join(evidenceDir, "run.json"), JSON.stringify({ ...pointer, readyAt: new Date().toISOString() }, null, 2));
-    logLine(rt, `ready surface=${rt.surface} drive=${rt.drive}`);
+    logLine(rt, `ready surface=${rt.surface} drive=${rt.drive} onScreen=${rt.onScreen}`);
   } catch (err) {
     rt.error = String(err?.stack || err);
     logLine(rt, `launch failed: ${rt.error}`);
     fs.writeFileSync(path.join(evidenceDir, "launch-error.txt"), rt.error);
+    // Cleanup deletes the run directory, and the reason is often in these logs.
+    const logs = path.join(runtimeDir, "logs");
+    if (fs.existsSync(logs)) fs.cpSync(logs, path.join(evidenceDir, "logs"), { recursive: true });
     pointer.error = rt.error;
     fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
     await shutdown(rt);
     process.exit(1);
   }
+
+  if (rt.onScreen) return;
+  lastUsed = Date.now();
+  setInterval(async () => {
+    if (Date.now() - lastUsed < FORGOTTEN_AFTER_MS) return;
+    logLine(rt, "no command for two hours: ending this hidden run");
+    await shutdown(rt);
+    process.exit(0);
+  }, 60_000);
 }
 
 function childEnv(rt) {
@@ -478,7 +514,10 @@ async function boot(rt) {
     rt.drive = "webview-cdp";
     // What `npm run tauri:mock` runs. Node refuses to start npm.cmd itself without a shell.
     const cli = path.join(REPO, "node_modules", "@tauri-apps", "cli", "tauri.js");
-    const tauri = spawnLogged(rt, "tauri", process.execPath, [cli, "dev", "--config", path.join("src-tauri", "tauri.mock.conf.json")], env);
+    // --no-watch: otherwise the CLI waits for an edit after a failed build, and rebuilds the app under a running check.
+    const dev = [process.execPath, cli, "dev", "--no-watch", "--config", path.join("src-tauri", "tauri.mock.conf.json")];
+    const [cmd, ...args] = rt.onScreen ? dev : onHiddenDesktop(rt, dev);
+    const tauri = spawnLogged(rt, "tauri", cmd, args, env);
     await httpOk(rt.url, 60_000, tauri);
     // The window opens after the shell is compiled. The first time that takes minutes.
     await httpOk(`http://127.0.0.1:${rt.cdpPort}/json/version`, 600_000, tauri);
@@ -1176,14 +1215,12 @@ async function doSideEffect(rt) {
     assertNoSecrets(raw);
     const out = path.join(rt.evidenceDir, "local-storage-settings.json");
     fs.writeFileSync(out, raw);
-    const parsed = JSON.parse(raw);
     return {
       ok: true,
       store: "localStorage",
       note: "Stand-in only. The desktop app writes settings.json in ZOOCHATTR_DATA_DIR instead.",
       path: out,
-      channels: parsed.channels,
-      skin: parsed.skin,
+      settings: JSON.parse(raw),
     };
   }
   const file = settingsFile(rt);
@@ -1194,10 +1231,9 @@ async function doSideEffect(rt) {
   assertNoSecrets(raw);
   const out = path.join(rt.evidenceDir, "settings.json");
   fs.writeFileSync(out, raw);
-  const parsed = JSON.parse(raw);
   const chatDir = path.join(rt.dataDir, "chat");
   const chatFiles = fs.existsSync(chatDir) ? fs.readdirSync(chatDir) : [];
-  return { ok: true, store: "settings.json", path: out, dataDir: rt.dataDir, channels: parsed.channels, skin: parsed.skin, readOnly: parsed.readOnly, chatFiles };
+  return { ok: true, store: "settings.json", path: out, dataDir: rt.dataDir, chatFiles, settings: JSON.parse(raw) };
 }
 
 async function doDoctor(rt) {
@@ -1254,6 +1290,7 @@ async function doDoctor(rt) {
     ok: problems.length === 0 && rt.ready,
     worthDriving: problems.length === 0 && rt.ready,
     surface: rt.surface,
+    onScreen: rt.onScreen,
     drive: rt.drive,
     platform: process.platform,
     version: version(),
@@ -1354,7 +1391,7 @@ async function callDaemon(cmd, extra = {}) {
   return json;
 }
 
-async function launch() {
+async function launch(visible) {
   const existing = readPointer();
   if (existing && alive(existing.daemonPid)) {
     throw new Error(`A verification instance is already running (pid ${existing.daemonPid}, evidence ${existing.evidenceDir}). Run cleanup before launching another.`);
@@ -1362,7 +1399,7 @@ async function launch() {
   if (existing?.runtimeDir && fs.existsSync(existing.runtimeDir)) {
     removeRuntime(existing.runtimeDir);
   }
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon"], {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon", ...(visible ? ["--visible"] : [])], {
     cwd: REPO,
     env: process.env,
     detached: true,
@@ -1470,13 +1507,14 @@ function flagsToBody(flags) {
 
 async function main() {
   const [command, sub, ...rest] = process.argv.slice(2);
+  const visible = sub === "--visible";
   try {
     if (command === "daemon") {
-      await runDaemon();
+      await runDaemon(visible);
       return;
     }
     if (command === "launch") {
-      await launch();
+      await launch(visible);
       return;
     }
     if (command === "doctor") {
@@ -1507,7 +1545,7 @@ async function main() {
       return;
     }
     process.stderr.write(
-      "Usage: verify.mjs launch | doctor | cleanup | side-effect | browser click|hover|fill|press|key|resize|wait|screenshot|snapshot [flags]\n",
+      "Usage: verify.mjs launch [--visible] | doctor | cleanup | side-effect | browser click|hover|fill|press|key|resize|wait|screenshot|snapshot [flags]\n",
     );
     process.exitCode = 2;
   } catch (err) {

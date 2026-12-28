@@ -2,10 +2,11 @@
   "ok": true,
   "worthDriving": true,
   "surface": "desktop",
+  "onScreen": false,
   "drive": "webview-cdp",
   "platform": "win32",
   "version": "0.8.1",
-  "dataDir": "%TEMP%\\zoochattr-verify\\20261227-201133-m00e\\data",
+  "dataDir": "%TEMP%\\zoochattr-verify\\20261227-211027-yfov\\data",
   "url": "http://127.0.0.1:17420",
   "panes": {
     "empty": 4,
@@ -16,8 +17,8 @@
   "viteStatus": 200,
   "window": null,
   "pids": {
-    "mock": 17604,
-    "tauri": 12484
+    "mock": 39096,
+    "tauri": 41608
   },
   "otherZoo": [
     {

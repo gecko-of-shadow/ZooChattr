@@ -4,7 +4,7 @@ This directory is the maintained source for verifying ZooChattr's user-facing be
 
 ## Baseline preconditions
 
-- Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs launch` from the repo root so the desktop window opens on an empty data directory.
+- Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs launch` from the repo root so the desktop window opens on an empty data directory. On Windows it stays off the owner's screen. Leave `--visible` out unless they ask to see it.
 - Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs doctor` and require `"worthDriving": true`, `"surface": "desktop"`, and `"standIn": false`.
 - Every pane shows the button "Pick a channel" until a recipe adds a channel. Doctor counts them in `panes.empty`.
 - Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser resize --width 1180 --height 760`. The recipes are written for this page size. A recipe that needs another size sets it and puts this one back. [../SKILL.md](../SKILL.md) says why the page can start smaller. On Linux leave this out: the command is not available there, and the window has this size already.
@@ -14,13 +14,13 @@ This directory is the maintained source for verifying ZooChattr's user-facing be
 
 ## Driving conventions
 
-- Start every recipe from the baseline state unless its preconditions say otherwise.
+- Start every recipe from the baseline state unless its preconditions say otherwise. After another recipe, `cleanup` and `launch` bring that state back.
 - "Both channels" in a precondition means the end of [add-channel.md](./add-channel.md): `geckotown` in the first pane and `lizardlounge` in the second.
 - Prefer the accessible names and test ids in the feature file. The command lines are literal.
 - The harness is `verify-zoochattr`: `node .claude/skills/verify-zoochattr/scripts/verify.mjs`.
 - Use only made-up channel names. Test ids and `settings.json` have them in lower case. After login the window shows Twitch's own spelling, such as `#Geckotown`.
 - Screenshot the action and the result under `verification-evidence/<runId>/` with `--out`.
-- After a change that should stick, run `side-effect` and read `channels` (and `skin` or `readOnly` when the recipe names them) from the copied `settings.json`.
+- After a change that should stick, run `side-effect` and look for the values that the recipe names. It prints what is saved in `settings.json`.
 - Cleanup removes the temp data directory, not the evidence directory.
 
 ## Proof and skip reporting

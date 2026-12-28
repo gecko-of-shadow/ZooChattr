@@ -26,7 +26,7 @@ Preconditions:
 - **See the actions.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "About & data"`. The buttons "Back up", "Restore…", and "Reset…" are visible. Screenshot `--out backup/panel.png`.
 - **Back up.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Back up"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Backup saved"`. The harness sends the file to `downloads/` in the evidence directory. It contains `"skin": "dark"` and `geckotown`, and no `accessToken`.
 - **Reset confirm.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-reset`. The button label becomes "Really reset?". Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-reset` again and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Settings reset"`. The toast says that channels and login stay. `side-effect` still lists `geckotown` in `channels`, and `"skin": "crested"`. Screenshot `--out backup/reset.png`.
-- **Restore.** Do not click "Restore…". It opens a native file picker, which this harness cannot drive and which stays open on the owner's desktop. Report restore as not driven. Do not call a test-only function instead.
+- **Restore.** Do not click "Restore…". It opens a native file picker, which this harness can neither drive nor close. Report restore as not driven. Do not call a test-only function instead.
 
 ## Gotchas
 

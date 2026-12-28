@@ -35,7 +35,7 @@ Preconditions:
 
 ## Gotchas
 
-- The harness does not click the tray icon. A recipe that only toggles "Close to tray" has not proved the window hides. Say that.
+- The harness does not click the tray icon, and the hidden desktop has none. A recipe that only toggles "Close to tray" has not proved the window hides. Say that.
 - Killing the verification pid from cleanup is not the Quit dialog. It does not prove the confirm step.
 - Close-to-tray off means the close button exits. Do not turn it off and then expect the harness to survive a close.
 - `window.json` in the data directory is the window position, written when a move ends. It is not `settings.json`.
