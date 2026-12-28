@@ -472,6 +472,13 @@
   border-width: 1px 0 0 1px;
   overflow: clip;
 }
+/* The last chat takes the rest of its row. */
+.zc-pane-grid[data-grid-last="2"] > :last-child {
+  grid-column: span 2;
+}
+.zc-pane-grid[data-grid-last="3"] > :last-child {
+  grid-column: span 3;
+}
 .zc-pane-grid[data-grid-cols="1"] > *,
 .zc-pane-grid[data-grid-cols="2"] > :nth-child(2n + 1),
 .zc-pane-grid[data-grid-cols="3"] > :nth-child(3n + 1) {
@@ -495,34 +502,7 @@
     display: inline-flex;
   }
 }
-/* A header beside the window buttons has less of it. */
-@container pane (max-width: 34rem) {
-  :root:not([data-line]) [data-corner] .zc-count-long {
-    display: none;
-  }
-  :root:not([data-line]) [data-corner] .zc-count-short {
-    display: inline-flex;
-  }
-}
-
-/* What a chat asks of you before you can write there: in words where the bar has room for them, else short. */
-.zc-rule-long {
-  display: none;
-}
-@container bar (min-width: 34rem) {
-  .zc-rule-short {
-    display: none;
-  }
-  .zc-rule-long {
-    display: inline;
-  }
-}
-/* In a narrower bar, or line, your text comes first: once you write, the rules step back to their icons. */
-@container bar (max-width: 34rem) {
-  form:has([data-composer]:not(:placeholder-shown)) .zc-rule-word {
-    display: none;
-  }
-}
+/* In a narrower line your text comes first: once you write, what the chat asks of you steps back to its icons. */
 @container box (max-width: 34rem) {
   form:has([data-composer]:not(:placeholder-shown)) .zc-rule-word {
     display: none;
@@ -534,11 +514,9 @@
   /* As wide as Windows' own at a text size of 150%. */
   --window-buttons: 5.75rem;
 }
-/* What is under them stays clear. A channel picker is only that high up in an empty pane, or with the names below. */
+/* What is under them stays clear. */
 .zc-clear-corner,
-:root:not([data-line]) [data-corner] > .zc-head,
-[data-corner][data-bare] .zc-corner-row,
-[data-line] [data-corner] .zc-corner-row {
+[data-corner] .zc-corner-row {
   padding-right: calc(var(--window-buttons) + 0.5rem);
 }
 /* A hairline sets them apart from the chat's own buttons. */
@@ -554,69 +532,7 @@
 .zc-window-behind > button:not(:hover, [data-over]) {
   opacity: 0.65;
 }
-[data-grid-scrolls] .zc-window-buttons {
-  background: var(--zc-surface);
-}
-/* Headers: a second "−" beside Minimize asks for a wrong click, and in a narrow pane it would push out the name. So the
-   corner chat's own "−" and "⋯" open up when the pointer or the keyboard is in its header; the speaker stays where it is. */
-:root:not([data-line]) [data-corner] > .zc-head > .zc-pane-buttons {
-  order: 1;
-}
-:root:not([data-line]) [data-corner] > .zc-head > .zc-tts {
-  order: 2;
-}
-@media (hover: hover) {
-  :root:not([data-line]) [data-corner] > .zc-head {
-    > .zc-pane-buttons {
-      position: relative;
-      pointer-events: none;
-      transition: margin 0s 0.2s;
-    }
-    /* The spot where they open. Folded, it is the window's title bar, and they stay folded under a pointer that comes
-       straight to it: else a click meant for the title bar would empty the chat. Open, it is gone, so that they don't
-       fold when the pointer slips off a button. */
-    > .zc-pane-buttons::before {
-      content: "";
-      position: absolute;
-      inset-block: -0.25rem;
-      right: 0;
-      width: 3rem;
-      pointer-events: auto;
-      visibility: hidden;
-      transition: visibility 0s 0.2s;
-    }
-    > .zc-pane-buttons > button {
-      pointer-events: auto;
-      overflow: hidden;
-      transition:
-        width 0s 0.2s,
-        border-width 0s 0.2s,
-        color 0.15s,
-        background-color 0.15s;
-    }
-    /* The keyboard doesn't wait for them. */
-    &:has(:focus-visible) > .zc-pane-buttons,
-    &:has(:focus-visible) > .zc-pane-buttons > button {
-      transition-delay: 0s;
-    }
-    &:not(:hover, :has(:focus-visible)) > .zc-pane-buttons:not(:has([aria-expanded="true"])),
-    &:not(:has(:focus-visible)) > .zc-pane-buttons:hover:not(:has(button:hover, [aria-expanded="true"])) {
-      margin-inline: -0.5rem 0;
-      transition: none;
-      &::before {
-        visibility: visible;
-        transition: none;
-      }
-      > button {
-        width: 0;
-        border-width: 0;
-        transition: none;
-      }
-    }
-  }
-}
-
-/* ---- Names under the chats ([data-line]): the window's title bar only comes while the pointer is at the top edge. ---- */
+/* ---- The window's title bar only comes while the pointer is at the top edge. ---- */
 /* Its buttons are a small tab over the last chat's text... */
 .zc-window-tab {
   background: var(--zc-surface);
@@ -671,7 +587,7 @@
 }
 @media (hover: hover) {
   /* Until then they aren't there for the pointer either: on the way to a reply arrow under them, nobody presses Close. */
-  [data-line] [data-window-frame]:not([data-shown]) > .zc-window-tab {
+  [data-window-frame]:not([data-shown]) > .zc-window-tab {
     opacity: 0;
     pointer-events: none;
   }
@@ -691,12 +607,13 @@
 .zc-pane-grid:not([data-grid-rows="1"]) > :not([data-active]) > .zc-line {
   background: var(--zc-bg);
 }
-[data-line] .zc-pane-grid[data-grid-cols="2"] > :nth-child(n + 3),
-[data-line] .zc-pane-grid[data-grid-cols="3"] > :nth-child(n + 4) {
+.zc-pane-grid[data-grid-cols="1"] > :nth-child(n + 2),
+.zc-pane-grid[data-grid-cols="2"] > :nth-child(n + 3),
+.zc-pane-grid[data-grid-cols="3"] > :nth-child(n + 4) {
   border-top: 4px solid var(--border);
 }
 /* Settings lies over the chats and leaves the bottom line free. */
-[data-line] .zc-settings {
+.zc-settings {
   bottom: 2rem;
 }
 
@@ -792,6 +709,45 @@
 @container pane (max-width: 20rem) {
   :root[data-line-open] .zc-line[data-line-left] > :is(.zc-tts, .zc-pane-buttons) {
     visibility: hidden;
+  }
+}
+
+/* A small pane has no room for its channel picker: it opens over all the chats. */
+.zc-pane-grid[data-small] .zc-picker {
+  position: fixed;
+  inset: 0 0 2rem;
+  z-index: 15;
+}
+.zc-pane-grid[data-small] .zc-picker .zc-corner-row {
+  padding-right: calc(var(--window-buttons) + 0.5rem);
+}
+
+/* A low empty pane keeps to its button. */
+.zc-pane-grid[data-small] .zc-empty {
+  padding: 0.25rem;
+}
+.zc-pane-grid[data-tiny] .zc-empty {
+  padding-block: 0;
+  overflow: hidden;
+  > :not(button) {
+    display: none;
+  }
+}
+
+/* A very narrow pane keeps the room for its chat's name: "−" and the speaker aren't there. "−" is in the name's menu too. */
+@container pane (max-width: 15rem) {
+  .zc-line > .zc-tts,
+  .zc-line > .zc-pane-buttons > [data-testid*="-clear"] {
+    display: none;
+  }
+  /* The same for the button to write there. */
+  .zc-line-box:not(.zc-line-box-wide) .zc-unlock :is(.zc-chat-icon, .zc-room-rules) {
+    display: none;
+  }
+}
+@container pane (max-width: 9rem) {
+  .zc-line .zc-picture {
+    display: none;
   }
 }
 
@@ -968,14 +924,14 @@
 .zc-line-box .zc-reply {
   margin-bottom: 0.125rem;
 }
-/* In a grid a reply is a second line above its own chat's line and as wide as that chat, whether the box is open or not.
-   So the text keeps the whole box, and the chat above gives up that line only once. */
-.zc-pane-grid .zc-line:has(.zc-reply) {
+/* In a grid, and in a narrow window, a reply is a second line above its own chat's line and as wide as that chat, whether
+   the box is open or not. So the text keeps the whole box, and the chat above gives up that line only once. */
+:is(.zc-pane-grid, [data-narrow]) .zc-line:has(.zc-reply) {
   position: relative;
   height: 3.5rem;
   padding-top: 1.5rem;
 }
-.zc-pane-grid .zc-line-box .zc-reply {
+:is(.zc-pane-grid, [data-narrow]) .zc-line-box .zc-reply {
   position: absolute;
   inset: 0 0 auto;
   height: 1.5rem;
@@ -984,8 +940,11 @@
   background: transparent;
 }
 
-/* While you write in a grid, the box lies over its whole line, and over the line beside it when that is short. */
+/* While you write in a grid, the box lies over its whole line, and over the line beside it when that is short. In a narrow
+   window it covers the window's whole line, the views and the gear too. Never a transition here: MovingBox.tsx measures it
+   right after it moves it. */
 .zc-line-box-wide {
+  transition: none !important;
   position: fixed;
   z-index: 25;
   min-height: 2rem;
@@ -1003,7 +962,7 @@
   visibility: hidden;
 }
 /* The reply stays over its own chat only: MovingBox.tsx says where that is. */
-.zc-pane-grid .zc-line-box-wide .zc-reply {
+:is(.zc-pane-grid, [data-narrow]) .zc-line-box-wide .zc-reply {
   inset: auto var(--own-right) 100% var(--own-left);
   border: solid var(--zc-accent-2);
   border-width: 1px 0 0 1px;
@@ -1383,7 +1342,9 @@ html[data-skin="highcontrast"] .chat-row.chat-row-deleted {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* 0 and not almost 0: everything that has no transition of its own would get one, for every property, and anything
+       measured right after a change would still have its old size. */
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }

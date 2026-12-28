@@ -21,8 +21,6 @@ export function RoomIcons({ login }: { login: string }) {
 /** The same beside the text you write, or on the "chat in #x" button. */
 export function RoomRules({ rules, onButton = false }: { rules: RoomRule[]; onButton?: boolean }) {
   if (!rules.length) return null;
-  // In words where there's room for them (index.css): "10m" beside two people can also be read as viewers.
-  const words = rules.length < 3;
   return (
     <span className={cn("zc-room-rules flex shrink-0 items-center gap-2 text-xs font-normal", !onButton && "px-1 text-muted-foreground")} data-testid="room-rules">
       {rules.map(({ kind, label, short }) => {
@@ -30,14 +28,9 @@ export function RoomRules({ rules, onButton = false }: { rules: RoomRule[]; onBu
         return (
           <span key={kind} className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums" title={label}>
             <Icon aria-hidden className="size-3.5" />
-            <span aria-hidden className={cn("zc-rule-word", words && "zc-rule-short")}>
+            <span aria-hidden className="zc-rule-word">
               {short}
             </span>
-            {words ? (
-              <span aria-hidden className="zc-rule-long">
-                {label}
-              </span>
-            ) : null}
             <span className="sr-only">{label}</span>
           </span>
         );

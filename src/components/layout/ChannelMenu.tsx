@@ -1,5 +1,5 @@
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
-import { ArrowDown, ArrowUp, ExternalLink, Maximize2, RefreshCw, Smile, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, Maximize2, Minus, RefreshCw, Smile, X } from "lucide-react";
 import { toast } from "sonner";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { chat } from "@/lib/chat/controller";
@@ -28,12 +28,15 @@ export function ChannelMenuPopup({
   moveUp = null,
   moveDown = null,
   movable = false,
+  onClear,
 }: {
   login: string;
   joined: boolean;
   moveUp?: number | null;
   moveDown?: number | null;
   movable?: boolean;
+  /** Empties the pane, as its "−" does. A very narrow pane has no room for that button. */
+  onClear?: () => void;
 }) {
   return (
     <ContextMenuPrimitive.Portal>
@@ -76,6 +79,11 @@ export function ChannelMenuPopup({
           {joined ? (
             <>
               <DropdownMenuSeparator />
+              {onClear ? (
+                <DropdownMenuItem onClick={onClear}>
+                  <Minus /> Clear this pane
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem variant="destructive" onClick={() => chat.removeChannel(login)}>
                 <X /> Leave #{login}
               </DropdownMenuItem>

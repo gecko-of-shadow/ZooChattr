@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
-import { AlertTriangle, Link2, Minus, MoreHorizontal, RotateCw, Smile, UserRoundX } from "lucide-react";
+import { AlertTriangle, Link2, Minus, MoreHorizontal, RotateCw, UserRoundX } from "lucide-react";
 import { ChatLog } from "@/components/chat/ChatLog";
 import { RoomIcons } from "@/components/chat/RoomRules";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -11,7 +11,7 @@ import { chat } from "@/lib/chat/controller";
 import { emoteRegistry } from "@/lib/emotes/registry";
 import { liveLabel, shortLiveLabel } from "@/lib/follows";
 import { PROVIDER_LABELS, THIRD_PARTY_PROVIDERS, type ProviderStatus } from "@/lib/emotes/types";
-import { layoutViewGrid, viewColumns, viewForSlots } from "@/lib/gridLayout";
+import { firstOfBottomRow, packView } from "@/lib/gridLayout";
 import { cn } from "@/lib/utils";
 import { useShallow } from "zustand/react/shallow";
 import { useChat } from "@/store/chat";
@@ -23,7 +23,7 @@ import { TtsToggle } from "./TtsToggle";
 import { ChannelPicker } from "./ChannelPicker";
 import { beginChannelDrag } from "./gridDrag";
 import { MessageBoxPlace } from "./MovingBox";
-import { useOneLine } from "./OneLine";
+import { useView, useViewLayout } from "./OneLine";
 import { movesWindow } from "./WindowFrame";
 
 function statusText(status: ProviderStatus): string {
@@ -52,32 +52,26 @@ function useEmoteStatus(channel: string) {
   const failing = THIRD_PARTY_PROVIDERS.some(
     (p) => channelStatus?.[p].state === "error" || globalStatus[p].state === "error",
   );
-  const total = THIRD_PARTY_PROVIDERS.reduce((sum, p) => {
-    if (!isFeatureOn(settings, channel, p)) return sum;
-    const c = channelStatus?.[p];
-    return sum + (c?.state === "ok" ? c.count : 0);
-  }, 0);
-  return { settings, channelStatus, globalStatus, failing, total };
+  return { settings, channelStatus, globalStatus, failing };
 }
 
 /**
- * Emote status beside a chat's name, as plain text and icons (not a button: a pane has only "−" and "⋯" there).
+ * A warning beside a chat's name when an emote source failed (not a button: a pane has only "−" and "⋯" there).
  * The full table is "Emote status…" on the channel's right-click menu.
  */
-function EmoteStatusNote({ channel, compact = false }: { channel: string; compact?: boolean }) {
-  const { failing, total } = useEmoteStatus(channel);
-  if (compact && !failing) return null;
-  const label = failing ? `Emotes in #${channel}: an emote source failed. Right-click the chat's name (or Shift+F10 on its row in the channel picker) for Emote status.` : `${total} channel emotes`;
+function EmoteStatusNote({ channel }: { channel: string }) {
+  const { failing } = useEmoteStatus(channel);
+  if (!failing) return null;
+  const label = `Emotes in #${channel}: an emote source failed. Right-click the chat's name (or Shift+F10 on its row in the channel picker) for Emote status.`;
   return (
     <span
       role="img"
       aria-label={label}
       title={label}
-      className={cn("zc-emote-note flex shrink-0 items-center gap-1 text-xs text-muted-foreground", failing && "text-warn")}
+      className="zc-emote-note flex shrink-0 items-center text-warn"
       data-testid={`emote-note-${channel}`}
     >
-      {failing ? <AlertTriangle className="size-3" /> : <Smile className="size-3" />}
-      {compact ? null : <span className="hidden lg:inline">{total} channel emotes</span>}
+      <AlertTriangle className="size-3" />
     </span>
   );
 }
@@ -233,9 +227,7 @@ function ChannelLog({
 
 /** Where a pane sits in the grid. The window has no title bar of its own, and no bar at the bottom: panes share those jobs. */
 interface PanePlace {
-  /** With headers: those of the top row move the window. */
-  top: boolean;
-  /** The last of the top row: the window buttons lie over its right end. */
+  /** The last of the top row: the window buttons come up over its right end. */
   corner: boolean;
   /** In the bottom row, at its left or right end: the views and the gear are in that pane's line. */
   first: boolean;
@@ -304,7 +296,6 @@ function PaneButtons({
 
 /** An empty pane: one button that opens its channel picker (or the picker itself while it's open). */
 function EmptyPaneBody({ pane, testId, hint, place }: { pane: PaneTarget; testId: string; hint?: string; place: PanePlace }) {
-  const line = useOneLine();
   const open = useUi((s) => s.pickerPane === pane);
   const first = useChat((s) => s.settings.channels.length === 0 && Object.keys(s.follows).length === 0);
   return (
@@ -320,7 +311,7 @@ function EmptyPaneBody({ pane, testId, hint, place }: { pane: PaneTarget; testId
           <ChannelPicker pane={pane} label="Pick a channel for this empty pane" />
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto p-4 text-center">
+        <div className="zc-empty flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto p-4 text-center">
           {/* The theme's animal stays on empty screens (still, no animation: a 9-pane view can have many). */}
           <Mascot className="size-10 opacity-80" />
           <Button variant="outline" size="sm" onClick={() => openPicker(pane)} data-testid={testId} data-pane-return={String(pane)}>
@@ -339,12 +330,12 @@ function EmptyPaneBody({ pane, testId, hint, place }: { pane: PaneTarget; testId
           ) : null}
         </div>
       )}
-      {line ? <div className="zc-line h-8 shrink-0 border-t border-border bg-surface" data-line-left={place.first || undefined} /> : null}
+      <div className="zc-line h-8 shrink-0 border-t border-border bg-surface" data-line-left={place.first || undefined} />
     </div>
   );
 }
 
-/** Name line of the single view (view 1), under the chat or above it: the channel, its status, the message box, "−" and "⋯". */
+/** Name line of the single view (view 1), under the chat: the channel, its status, the message box, "−" and "⋯". */
 function SingleHeader({ login }: { login: string }) {
   const view = useChat(
     useShallow((s) => {
@@ -353,17 +344,16 @@ function SingleHeader({ login }: { login: string }) {
     }),
   );
   const viewers = useChat((s) => (s.live === null ? null : s.live[login]));
-  const line = useOneLine();
-  const box = useLineBox(line);
+  const box = useLineBox(true);
   if (!view) return null;
   return (
     <ContextMenuPrimitive.Root>
       <ContextMenuPrimitive.Trigger
         render={
           <div
-            className={cn("zc-head flex h-8 shrink-0 items-center gap-2 border-accent-2 bg-surface pr-1 pl-3", line ? "zc-line border-t" : "border-b-2")}
-            data-line-left={line || undefined}
-            data-line-right={line || undefined}
+            className="zc-head zc-line flex h-8 shrink-0 items-center gap-2 border-t border-accent-2 bg-surface pr-1 pl-3"
+            data-line-left
+            data-line-right
             data-has-box={box === "box" || undefined}
             data-testid="single-header"
             data-single-header={login}
@@ -372,7 +362,7 @@ function SingleHeader({ login }: { login: string }) {
         }
       >
         <span className="zc-title flex min-w-0 items-center gap-2">
-          <ChannelAvatar login={login} className="size-5 shrink-0" />
+          <ChannelAvatar login={login} className="zc-picture size-5 shrink-0" />
           <h2 className="zc-name truncate text-sm font-semibold">#{view.displayName ?? login}</h2>
           <span
             className={cn("zc-status truncate text-xs text-muted-foreground", (view.status === "joining" || view.status === "error") && "zc-not-joined")}
@@ -388,7 +378,7 @@ function SingleHeader({ login }: { login: string }) {
           </span>
         </span>
         {box === "box" ? null : <span className="flex-1" />}
-        <EmoteStatusNote channel={login} compact={line} />
+        <EmoteStatusNote channel={login} />
         <TtsToggle login={login} name={view.displayName ?? login} />
         <PaneButtons
           pane="single"
@@ -398,7 +388,7 @@ function SingleHeader({ login }: { login: string }) {
         />
         {box ? <MessageBoxPlace /> : null}
       </ContextMenuPrimitive.Trigger>
-      <ChannelMenuPopup login={login} joined />
+      <ChannelMenuPopup login={login} joined onClear={() => chat.clearSingle()} />
     </ContextMenuPrimitive.Root>
   );
 }
@@ -406,10 +396,9 @@ function SingleHeader({ login }: { login: string }) {
 export function FocusedView({ login }: { login: string }) {
   const exists = useChat((s) => s.channels[login] != null);
   const picking = useUi((s) => s.pickerPane === "single");
-  const line = useOneLine();
   if (!exists) return null;
   return (
-    <div className={cn("@container/pane flex min-h-0 flex-1 flex-col", line && "flex-col-reverse")} data-corner>
+    <div className="@container/pane flex min-h-0 flex-1 flex-col-reverse" data-pane-index="single" data-corner>
       <SingleHeader login={login} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <ChannelLog login={login} viewKey={`focused:${login}`} label="Chat messages" />
@@ -421,7 +410,7 @@ export function FocusedView({ login }: { login: string }) {
 
 /** View 1 after "−": an empty pane until a channel is picked. */
 export function EmptySingleView() {
-  return <EmptyPaneBody pane="single" testId="pane-empty-single" place={{ top: true, corner: true, first: true, last: true }} />;
+  return <EmptyPaneBody pane="single" testId="pane-empty-single" place={{ corner: true, first: true, last: true }} />;
 }
 
 /**
@@ -440,8 +429,7 @@ function useLineBox(here: boolean): "box" | "button" | null {
 
 /**
  * One channel's chat inside the grid: its log and its name line (drag to swap, double-click for Single, "−" and "⋯").
- * The one shared message box sits in the focused pane's line and sends there. In a small window the lines are headers
- * above the logs, and the box is in the bottom bar.
+ * The one shared message box sits in the focused pane's line and sends there.
  */
 function ChatBox({ login, index, place }: { login: string; index: number; place: PanePlace }) {
   const view = useChat(
@@ -455,8 +443,7 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
   const dropTarget = useUi((s) => s.dropTarget);
   const picking = useUi((s) => s.pickerPane === index);
   const viewers = useChat((s) => (s.live === null ? null : s.live[login]));
-  const line = useOneLine();
-  const box = useLineBox(line && active);
+  const box = useLineBox(active);
   if (!view) return null;
 
   const name = view.displayName ?? login;
@@ -464,14 +451,7 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
   // Joined: "N watching" / "offline" once live status is known (logged in); otherwise the join state.
   const status =
     view.status === "joining" ? "joining…" : view.status === "error" ? "couldn't join" : viewers === null ? null : <LiveCount viewers={viewers} />;
-  // A header in the top row moves the window: only the picture in it is this chat's own handle.
-  const shared = place.top && !line;
-  // A lower chat can be scrolled up to the window's edge: there its line moves the window too, and not the chat.
-  const onHandle = (event: { button: number; clientY: number; target: EventTarget }) =>
-    !movesWindow(event) && (!shared || (event.target instanceof Element && event.target.closest("[data-chat-handle]") !== null));
   const about = `#${name}${viewers === undefined || viewers === null ? "" : `, ${liveLabel(viewers)}`}.`;
-  const handleTitle = `${about} Drag to swap. Double-click to open alone. Right-click: more.`;
-  const avatar = <ChannelAvatar login={login} className="size-5 shrink-0 text-[10px]" />;
 
   return (
     <section
@@ -482,16 +462,15 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
       data-corner={place.corner || undefined}
       onPointerEnter={() => useUi.setState({ hoveredChannel: login })}
       // Clicking anywhere in a pane makes it the focused one (the message box sends there). Not what moves the window:
-      // that never changes where you're chatting. Names under the chats: a right-click there opens the chat's menu, and
-      // the message box must not take the name's place first.
-      onPointerDownCapture={(event) => (movesWindow(event) || (line && event.button !== 0) ? undefined : activate(login))}
+      // that never changes where you're chatting. And not a right-click: it opens the chat's menu, and the message box
+      // must not take the name's place first.
+      onPointerDownCapture={(event) => (movesWindow(event) || event.button !== 0 ? undefined : activate(login))}
       onFocusCapture={() => activate(login)}
       className={cn(
-        "@container/pane relative flex h-full min-h-0 w-full min-w-0 flex-col bg-background",
-        line && "flex-col-reverse",
-        // The focused pane (where the message box sends): a thin teal frame around the whole pane, drawn on top.
+        "@container/pane relative flex h-full min-h-0 w-full min-w-0 flex-col-reverse bg-background",
+        // The focused pane (where the message box sends): a teal frame around the whole pane, drawn on top.
         active &&
-          "before:pointer-events-none before:absolute before:inset-0 before:z-10 before:shadow-[inset_0_0_0_1px_var(--zc-accent-2)] before:content-['']",
+          "before:pointer-events-none before:absolute before:inset-0 before:z-10 before:shadow-[inset_0_0_0_2px_var(--zc-accent-2)] before:content-['']",
         // Drop target: an overlay ring drawn on top of the header, log and box (an inset shadow would sit under them).
         dropTarget === login &&
           "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:shadow-[inset_0_0_0_2px_var(--primary)] after:content-['']",
@@ -503,23 +482,21 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
             <header
               className={cn(
                 // Dragging it must not select chat text on its way.
-                "zc-head flex h-8 shrink-0 items-center gap-2 border-b bg-surface pr-1 pl-3 select-none",
-                !shared && "cursor-grab active:cursor-grabbing",
-                // The focused pane: a teal line (and a word for screen readers in the section name).
-                active ? "border-b-2 border-accent-2 bg-accent-2/10" : "border-border",
-                line && "zc-line border-t border-b-0",
+                "zc-head zc-line flex h-8 shrink-0 cursor-grab items-center gap-2 border-t bg-surface pr-1 pl-3 select-none active:cursor-grabbing",
+                // The focused pane: a tinted line (and a word for screen readers in the section name).
+                active ? "border-accent-2 bg-accent-2/20" : "border-border",
               )}
-              data-line-left={(line && place.first) || undefined}
-              data-line-right={(line && place.last) || undefined}
+              data-line-left={place.first || undefined}
+              data-line-right={place.last || undefined}
               data-has-box={box === "box" || undefined}
               data-testid={`grid-header-${login}`}
-              onPointerDown={(event) => (onHandle(event) ? beginChannelDrag(event, login, "box") : undefined)}
-              onMouseDown={(event) => (onHandle(event) ? beginChannelDrag(event, login, "box") : undefined)}
+              onPointerDown={(event) => beginChannelDrag(event, login, "box")}
+              onMouseDown={(event) => beginChannelDrag(event, login, "box")}
               onDoubleClick={(event) => {
-                if (!onHandle(event) || (event.target instanceof Element && event.target.closest("button"))) return;
+                if (event.target instanceof Element && event.target.closest("button")) return;
                 chat.focus(login);
               }}
-              title={shared ? undefined : handleTitle}
+              title={`${about} Drag to swap. Double-click to open alone. Right-click: more.`}
             />
           }
         >
@@ -527,23 +504,10 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
           {/* The name comes first: what doesn't fit beside it goes to a second line, which this one-line box cuts off.
               Only a chat that isn't joined says so in full, and its name gives way. */}
           <span className={cn("zc-title flex h-full min-w-0 flex-1 items-center gap-x-2 overflow-hidden", joined && "flex-wrap content-start")}>
-            <span className={cn("flex h-full max-w-full items-center gap-2", joined ? "min-w-0" : "min-w-5")} data-chat-handle={!shared || undefined}>
-              {shared ? (
-                <span className="flex h-full shrink-0 cursor-grab items-center active:cursor-grabbing" data-chat-handle title={handleTitle}>
-                  {avatar}
-                </span>
-              ) : (
-                avatar
-              )}
+            <span className={cn("flex h-full max-w-full items-center gap-2", joined ? "min-w-0" : "min-w-5")}>
+              <ChannelAvatar login={login} className="zc-picture size-5 shrink-0 text-[10px]" />
               {/* The focused pane's name is full strength; the others step back, so the send target reads at a glance. */}
-              <h2
-                className={cn("zc-name min-w-0 truncate text-[13px] font-semibold", !active && "text-muted-foreground")}
-                // In the top row the name moves the window like the rest, but a click on it still picks its chat.
-                onClick={shared ? () => activate(login) : undefined}
-                title={shared ? `${about} To swap chats, drag the picture. Right-click: more.` : undefined}
-              >
-                #{name}
-              </h2>
+              <h2 className={cn("zc-name min-w-0 truncate text-[13px] font-semibold", !active && "text-muted-foreground")}>#{name}</h2>
             </span>
             {status ? (
               <span
@@ -564,7 +528,7 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
               </span>
             ) : null}
           </span>
-          <EmoteStatusNote channel={login} compact />
+          <EmoteStatusNote channel={login} />
           <TtsToggle login={login} name={name} />
           <PaneButtons
             pane={index}
@@ -576,7 +540,7 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
               stands before them (index.css). */}
           {box ? <MessageBoxPlace /> : null}
         </ContextMenuPrimitive.Trigger>
-        <ChannelMenuPopup login={login} joined />
+        <ChannelMenuPopup login={login} joined onClear={() => chat.hideFromGrid(login)} />
       </ContextMenuPrimitive.Root>
       {/* h-full chain matters: without a definite height the absolute ChatLog collapses to 0 (composer-only pane). */}
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden" data-testid={`grid-log-${login}`}>
@@ -610,79 +574,53 @@ function EmptyPane({ index, place }: { index: number; place: PanePlace }) {
   );
 }
 
-/** The grid views (2, 3, 4, 6, 9 panes): pinned channels in a fixed packing, empty panes after them. */
+/** Panes smaller than this have no room for a channel picker: it opens over all the chats (index.css). */
+const SMALL_WIDTH = 240;
+const SMALL_HEIGHT = 220;
+/** An empty pane this low shows only its button. */
+const TINY_HEIGHT = 130;
+
+/** The grid views (2, 3, 4, 6, 9 panes): pinned channels in a fixed packing, empty panes after them. All of them are always in view. */
 export function GridView() {
   const panes = useChat((s) => s.settings.gridChannels);
-  const view = useChat((s) => viewForSlots(s.settings.gridSlots));
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [area, setArea] = useState({ width: 1200, height: 800 });
+  const view = useView();
+  const layout = packView(view, useViewLayout((l) => l.columns));
+  const low = useUi((s) => s.gridHeight / layout.rows < SMALL_HEIGHT);
+  const small = useViewLayout((l, width) => width / l.columns < SMALL_WIDTH) || low;
+  const tiny = useUi((s) => s.gridHeight / layout.rows < TINY_HEIGHT);
+  const canvas = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    const el = scrollRef.current;
+    const el = canvas.current;
     if (!el) return;
-    let frame = 0;
-    const read = () => {
-      const width = el.clientWidth;
-      // The real height, not clientHeight: that one is rounded, and half a pixel too much gave the grid a scrollbar.
-      const height = el.getBoundingClientRect().height;
-      setArea((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-    };
-    const measure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(read);
-    };
-    // The first time at once, or the first frame shows chats of another height.
+    const read = () => useUi.setState({ gridHeight: el.getBoundingClientRect().height });
+    // The first time at once, or the first frame shows another layout.
     read();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(read);
     observer.observe(el);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, []);
 
-  const layout = layoutViewGrid(view, area.width, area.height);
-  // With the "narrow window" line above them, the panes don't reach the window's top edge.
-  const note = layout.columns < viewColumns(view);
   const place = (index: number): PanePlace => ({
-    top: !note && index < layout.columns,
-    corner: !note && index === layout.columns - 1,
-    first: index === view - layout.columns,
+    corner: index === layout.columns - 1,
+    first: index === firstOfBottomRow(layout),
     last: index === view - 1,
   });
-  // Only then there is a scrollbar. Else one would blink while the window gets smaller: the new height comes a frame late.
-  const scrolls = note || layout.rows * layout.cellHeight > area.height + 1;
-  // Panes that scroll run under the window buttons: they get a background then.
-  useLayoutEffect(() => {
-    document.documentElement.toggleAttribute("data-grid-scrolls", scrolls);
-    return () => document.documentElement.removeAttribute("data-grid-scrolls");
-  }, [scrolls]);
   // Panes keep their place: "" is a pane emptied with "−".
   const shown = panes.slice(0, view);
   const empty = Math.max(0, view - shown.length);
 
   return (
-    <div
-      ref={scrollRef}
-      data-testid="grid-canvas"
-      className={cn("zoo-scroll min-h-0 flex-1 bg-gap", scrolls ? "overflow-y-auto" : "overflow-hidden")}
-    >
-      {note ? (
-        // One line at most. It is also the strip that moves the window.
-        <p
-          className="zc-clear-corner truncate bg-surface pl-3 text-xs leading-8 text-muted-foreground"
-          title="This window is narrow, so the panes are stacked in fewer columns. Pick 1 at the bottom left (or Ctrl+G) to read one alone."
-        >
-          Narrow window: fewer columns
-        </p>
-      ) : null}
+    <div ref={canvas} data-testid="grid-canvas" className="min-h-0 flex-1 overflow-hidden bg-gap">
       <div
-        className="zc-pane-grid grid min-h-full w-full justify-items-stretch"
+        className="zc-pane-grid grid h-full w-full"
         data-grid-rows={layout.rows}
+        data-grid-last={layout.lastSpan}
+        data-small={small || undefined}
+        data-tiny={tiny || undefined}
         style={{
           gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,
-          // 1fr: the rows share the pixel that rounding down leaves over.
-          gridAutoRows: `minmax(${layout.cellHeight}px, 1fr)`,
+          gridTemplateRows: `repeat(${layout.rows}, minmax(0, 1fr))`,
         }}
         data-testid="chat-grid"
         data-grid-cols={layout.columns}

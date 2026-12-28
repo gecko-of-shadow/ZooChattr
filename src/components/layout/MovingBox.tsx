@@ -5,18 +5,18 @@ import { ANCHOR_MOVED } from "@/components/chat/useAnchorAbove";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { chat } from "@/lib/chat/controller";
-import { nameFits, viewColumns, viewForSlots } from "@/lib/gridLayout";
+import { isNarrow, nameFits } from "@/lib/gridLayout";
 import { useTheme } from "@/lib/useTheme";
 import { useWindowSize } from "@/lib/useWindowSize";
-import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { useUi } from "@/store/ui";
 import { beginChannelDrag } from "./gridDrag";
 import { ChannelAvatar } from "./ChannelAvatar";
+import { useView, useViewLayout } from "./OneLine";
 
 /**
- * There is one message box. It lives in this element, which moves into the name line of the chat you're in (or into the
- * bottom bar of a small window), so it keeps its text, its caret and its state.
+ * There is one message box. It lives in this element, which moves into the name line of the chat you're in, so it keeps
+ * its text, its caret and its state.
  */
 const boxHome = typeof document === "undefined" ? null : document.createElement("div");
 // It sits inside the chat's line, whose right-click menu would swallow Paste. Only the text has a menu of its own: the
@@ -53,6 +53,8 @@ boxHome?.addEventListener("mousedown", (event) => {
   if (event.target instanceof Element && !event.target.closest("[data-composer], [data-testid='channel-switch-unlock']")) event.preventDefault();
 });
 
+/** In a window narrower than this, the open box says the chat's name inside, or there would be no room to write. */
+const TINY_WINDOW = 384;
 /** Less room than this for the text (in its own letter size, about 40 letters): the box takes the line beside it too. */
 const SHORT_TEXT = 18;
 
@@ -76,12 +78,12 @@ if (boxHome) new ResizeObserver(showCaret).observe(boxHome);
 /** Who had the keyboard when the box left its place: an element loses it by being moved. */
 let holder: { element: HTMLElement; start: number | null; end: number | null } | null = null;
 
-/** The place for the message box: in a chat's line, or in the bottom bar. */
-export function MessageBoxPlace({ bar = false }: { bar?: boolean }) {
+/** The place for the message box in a chat's line. */
+export function MessageBoxPlace() {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     if (!boxHome) return;
-    boxHome.className = bar ? "flex min-w-0 flex-1" : "zc-line-box";
+    boxHome.className = "zc-line-box";
     ref.current?.append(boxHome);
     boxHome.dispatchEvent(new Event(MOVED));
     if (holder) {
@@ -99,8 +101,8 @@ export function MessageBoxPlace({ bar = false }: { bar?: boolean }) {
       // The next place takes it over right away. Without one, there is nothing to give it back to.
       window.setTimeout(() => (holder = null));
     };
-  }, [bar]);
-  return <span ref={ref} className={cn("flex min-w-0 flex-1", !bar && "zc-line-place h-full items-center")} data-no-drag />;
+  }, []);
+  return <span ref={ref} className="zc-line-place flex h-full min-w-0 flex-1 items-center" data-no-drag />;
 }
 
 /** Whether you're writing: the caret is in the box, or in a menu of the box. `state` changes when the box itself does. */
@@ -152,23 +154,25 @@ function useWriting(state: string): boolean {
   return writing;
 }
 
-/** What is in the message box. Mounted once, beside the chats, wherever the box is: `line` for a chat's line. */
-export function MovingBox({ channel, line }: { channel: string; line: boolean }) {
+/** What is in the message box. Mounted once, beside the chats, wherever the box is. */
+export function MovingBox({ channel }: { channel: string }) {
   const readOnly = useChat((s) => s.settings.readOnly);
   const auth = useChat((s) => s.auth.status);
   const name = useChat((s) => s.channels[channel]?.displayName ?? channel);
   const failed = useChat((s) => s.channels[channel]?.status === "error");
-  const view = useChat((s) => (s.settings.mode === "focused" ? 1 : viewForSlots(s.settings.gridSlots)));
+  const view = useView();
   const order = useChat((s) => s.settings.gridChannels.join());
   const index = useChat((s) => (s.settings.mode === "focused" ? 0 : s.settings.gridChannels.indexOf(channel)));
-  const named = useWindowSize((width) => nameFits(view, width, index));
+  const named = useViewLayout((layout, width) => nameFits(layout, width, index));
+  const narrow = useWindowSize(isNarrow);
+  const tiny = useWindowSize((width) => width < TINY_WINDOW);
   const verb = useTheme().sendVerb;
-  const writing = useWriting(`${channel} ${line} ${auth} ${readOnly}`);
-  // While you write, the box takes the whole line, and a short one's neighbour too. At once and not when the text gets
-  // long, or the text would jump while you type.
-  const wide = line && writing && viewColumns(view) > 1;
+  const writing = useWriting(`${channel} ${auth} ${readOnly}`);
+  // While you write, the box takes the whole line, and a short one's neighbour too. In a narrow window it covers all of the
+  // window's line. At once and not when the text gets long, or the text would jump while you type.
+  const wide = writing && (view > 1 || narrow);
   // The chat's name stands there once: beside the box, or in it. One chat alone gives its place to the text while you write.
-  const beside = wide || (named && !(view === 1 && writing));
+  const beside = wide ? !tiny : named && !(view === 1 && writing);
 
   useLayoutEffect(() => {
     if (!boxHome || !wide) return;
@@ -200,8 +204,9 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
           right: bottom && to < 4 ? "var(--line-right)" : `${to}px`,
         });
       };
-      lie(0);
-      if (!input || input.offsetWidth < SHORT_TEXT * parseFloat(getComputedStyle(input).fontSize)) lie(rect.width);
+      if (narrow) Object.assign(boxHome.style, { bottom: `${window.innerHeight - rect.bottom}px`, left: "0px", right: "0px" });
+      else lie(0);
+      if (!narrow && (!input || input.offsetWidth < SHORT_TEXT * parseFloat(getComputedStyle(input).fontSize))) lie(rect.width);
       // Where its own chat is above it: a reply lies there, and not over the chat beside it.
       const box = boxHome.getBoundingClientRect();
       boxHome.style.setProperty("--own-left", `${rect.left - box.left}px`);
@@ -219,11 +224,11 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
       boxHome.classList.remove("zc-line-box-wide");
       boxHome.removeAttribute("style");
     };
-  }, [wide, channel, view, order]);
+  }, [wide, narrow, channel, view, order]);
 
   // The first click on another chat's name brings the box there, under the pointer. The second still means "open alone".
   useEffect(() => {
-    if (!boxHome || !line || view === 1) return;
+    if (!boxHome || view === 1) return;
     const arrived = performance.now();
     const onClick = (event: MouseEvent) => {
       if (event.detail !== 2 || performance.now() - arrived > 600) return;
@@ -233,7 +238,7 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
     };
     boxHome.addEventListener("click", onClick, true);
     return () => boxHome.removeEventListener("click", onClick, true);
-  }, [channel, line, view]);
+  }, [channel, view]);
 
   if (!boxHome) return null;
   return createPortal(
@@ -249,12 +254,13 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
             if (opened < first.at) chat.focus(channel);
           }}
         >
-          <ChannelAvatar login={channel} className="size-5 text-[10px]" />#{name}
-          {failed ? <span className="text-xs font-normal text-danger-text">couldn't join</span> : null}
+          <ChannelAvatar login={channel} className="size-5 text-[10px]" />
+          {tiny ? null : `#${name}`}
+          {failed && !tiny ? <span className="text-xs font-normal text-danger-text">couldn't join</span> : null}
         </span>
       ) : null}
       <ErrorBoundary message="The message box can't be shown right now." compact resetKey={channel}>
-        {line && readOnly ? (
+        {readOnly ? (
           <Button
             variant="secondary"
             size="sm"
@@ -265,14 +271,14 @@ export function MovingBox({ channel, line }: { channel: string; line: boolean })
           >
             Read only
           </Button>
-        ) : line && auth !== "logged_in" ? (
+        ) : auth !== "logged_in" ? (
           <Button size="sm" className="h-6.5" onClick={() => useUi.setState({ loginOpen: true })} disabled={auth === "booting"} data-testid="login-prompt">
             <span>
               Log in<span className="zc-login-more"> to chat</span>
             </span>
           </Button>
         ) : (
-          <Composer channel={channel} hint={line ? (beside ? `${verb} a message` : `#${name}`) : undefined} />
+          <Composer channel={channel} hint={beside ? `${verb} a message` : `#${name}`} />
         )}
       </ErrorBoundary>
     </>,

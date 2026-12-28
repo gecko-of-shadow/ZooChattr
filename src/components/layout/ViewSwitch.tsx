@@ -24,11 +24,7 @@ export function ViewSwitch({ testIds = true, label = "View: how many chats" }: {
     event.preventDefault();
     const next = (VIEW_SIZES.indexOf(current) + step + VIEW_SIZES.length) % VIEW_SIZES.length;
     chat.setView(VIEW_SIZES[next]);
-    // The next view can need the other layout: this switch is gone then, and the keyboard goes on in the one there.
-    requestAnimationFrame(() => {
-      const there = "[data-testid='bottom-bar-left'] [role='radio'][aria-checked='true']";
-      (buttons.current[next] ?? document.querySelector<HTMLElement>(there))?.focus();
-    });
+    requestAnimationFrame(() => buttons.current[next]?.focus());
   };
 
   return (

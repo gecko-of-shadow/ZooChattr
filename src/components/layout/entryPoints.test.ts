@@ -20,11 +20,12 @@ describe("no top bar", () => {
     expect(files.some((f) => f.name === "components/layout/ChannelStrip.tsx")).toBe(false);
   });
 
-  it("the app shell renders the bottom line (or a small window's bar) and nothing of the old strip", () => {
+  it("the app shell renders the bottom line and nothing of the old strip", () => {
     const app = files.find((f) => f.name === "App.tsx")!.text;
     expect(app).toContain("<LineControls");
-    expect(app).toContain("<BottomBar");
-    expect(app).not.toMatch(/<Composer|<LoginPrompt|<ViewSwitch/);
+    expect(app).not.toMatch(/<Composer|<ViewSwitch/);
+    // Small windows had a bar and headers of their own once.
+    for (const { name, text } of files) expect(text, name).not.toMatch(/\bBottomBar\b|\buseOneLine\b|data-testid="bottom-bar"/);
   });
 });
 
