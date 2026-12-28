@@ -12,7 +12,7 @@ A pane without a chat has the button "Pick a channel". It opens the channel pick
 ## How to get to it (user POV)
 
 - Choose "Pick a channel" in an empty pane, or ⋯ beside a chat's name.
-- Type in the box at the top of the picker and press Enter, or choose the row "Add #name".
+- Type the name in the box at the top of the picker and press Enter, or choose the row "Add #name". Enter takes the marked row: a channel in the list that contains your text comes before "Add #name".
 - Press Esc, or choose the arrow beside the box, to close the picker without a change.
 
 ## Driving it with verify-zoochattr

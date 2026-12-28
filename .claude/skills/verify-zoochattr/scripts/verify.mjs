@@ -229,6 +229,36 @@ function processTree() {
   return childrenOf;
 }
 
+/** The command line of a process, or "" if it has ended or is not ours to read. */
+function commandLine(pid) {
+  if (!alive(pid)) return "";
+  try {
+    if (process.platform !== "win32") return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+    const script = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`;
+    return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true });
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * True when the process id in a pointer still belongs to the harness of that run. The id alone proves nothing: after a
+ * crash it stays in the pointer, and Windows soon gives it to another program, perhaps the owner's own ZooChattr.
+ */
+export function isHarness({ daemonPid, runId }, commandLineOf = commandLine) {
+  return Boolean(runId) && commandLineOf(daemonPid).includes(`daemon ${runId}`);
+}
+
+/** True when the harness of that run answers. Its port, too, can belong to another program by now. */
+async function answers({ daemonPort, runId }) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${daemonPort}/health`, { signal: AbortSignal.timeout(5000) });
+    return Boolean(runId) && (await res.json()).runId === runId;
+  } catch {
+    return false;
+  }
+}
+
 function descendants(pid, childrenOf = processTree()) {
   const found = [];
   const stack = [...(childrenOf.get(pid) ?? [])];
@@ -240,29 +270,39 @@ function descendants(pid, childrenOf = processTree()) {
   return found;
 }
 
-function killPidTree(pid) {
-  if (!pid || !alive(pid)) return;
-  if (process.platform === "win32") {
-    // taskkill finds the children through their parent, so nothing may end the parent first.
+function running(child) {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+/** name -> process id of everything this daemon started. `null` once it has ended, because the id can be another program's then. */
+function childPids(rt) {
+  return Object.fromEntries(Object.entries(rt.children).map(([name, child]) => [name, running(child) ? child.pid : null]));
+}
+
+function signal(pids, name) {
+  for (const pid of pids) {
     try {
-      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    } catch {
-      // already gone
-    }
-    return;
-  }
-  const kids = descendants(pid);
-  for (const child of kids.reverse()) {
-    try {
-      process.kill(child, "SIGTERM");
+      process.kill(pid, name);
     } catch {
       // already gone
     }
   }
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    // already gone
+}
+
+/** Ends a program that this daemon started. On Windows its own children end with it: hidden-desktop.ps1 sees to that. */
+function endChild(child) {
+  if (!child || !running(child)) return;
+  if (process.platform !== "win32") signal(descendants(child.pid).reverse(), "SIGTERM");
+  child.kill();
+}
+
+/** Ends a harness that does not react, with everything it started. On Windows one signal is enough, and the rest ends by itself. */
+async function endHarness(pid) {
+  const windows = process.platform === "win32";
+  const pids = windows ? [pid] : [...descendants(pid).reverse(), pid];
+  for (const name of windows ? ["SIGKILL"] : ["SIGTERM", "SIGKILL"]) {
+    signal(pids.filter(alive), name);
+    for (let i = 0; i < 20 && pids.some(alive); i++) await new Promise((r) => setTimeout(r, 200));
   }
 }
 
@@ -298,11 +338,12 @@ function logReason(file) {
 
 /**
  * Windows: puts `command` on a desktop that is never shown, so that no window of a run comes up on the owner's screen.
- * Everything it starts ends with this daemon, even if the daemon crashes.
+ * `Default` is the desktop that the owner sees. Everything it starts ends with this daemon, even if the daemon crashes.
  */
-function onHiddenDesktop(rt, command) {
+function onDesktop(rt, command) {
   const script = path.join(SCRIPT_DIR, "hidden-desktop.ps1");
-  return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, `zoochattr-verify-${rt.runId}`, String(process.pid), ...command];
+  const desktop = rt.onScreen ? "Default" : `zoochattr-verify-${rt.runId}`;
+  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, desktop, String(process.pid), ...command];
 }
 
 function spawnLogged(rt, name, cmd, args, env) {
@@ -320,7 +361,7 @@ function spawnLogged(rt, name, cmd, args, env) {
   child.logPath = logPath;
   child.on("error", (err) => logLine(rt, `${name} failed to start: ${err.message}`));
   logLine(rt, `started ${name} pid ${child.pid}: ${cmd} ${args.join(" ")}`);
-  rt.pids[name] = child.pid;
+  rt.children[name] = child;
   return child;
 }
 
@@ -344,8 +385,7 @@ function surface() {
   return raw;
 }
 
-async function runDaemon(visible) {
-  const runId = nowId();
+async function runDaemon(runId, visible) {
   const runtimeDir = path.join(POINTER_DIR, runId);
   const evidenceDir = path.join(REPO, "verification-evidence", runId);
   const dataDir = path.join(runtimeDir, "data");
@@ -356,7 +396,7 @@ async function runDaemon(visible) {
     runtimeDir,
     evidenceDir,
     dataDir,
-    pids: {},
+    children: {},
     surface: surface(),
     onScreen: surface() === "desktop" && (visible || process.platform !== "win32"),
     drive: null,
@@ -433,12 +473,11 @@ async function runDaemon(visible) {
     rt.error = String(err?.stack || err);
     logLine(rt, `launch failed: ${rt.error}`);
     fs.writeFileSync(path.join(evidenceDir, "launch-error.txt"), rt.error);
-    // Cleanup deletes the run directory, and the reason is often in these logs.
+    // The run directory is deleted now, and the reason is often in these logs.
     const logs = path.join(runtimeDir, "logs");
     if (fs.existsSync(logs)) fs.cpSync(logs, path.join(evidenceDir, "logs"), { recursive: true });
-    pointer.error = rt.error;
-    fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
     await shutdown(rt);
+    forgetRun(pointer);
     process.exit(1);
   }
 
@@ -448,6 +487,7 @@ async function runDaemon(visible) {
     if (Date.now() - lastUsed < FORGOTTEN_AFTER_MS) return;
     logLine(rt, "no command for two hours: ending this hidden run");
     await shutdown(rt);
+    forgetRun(pointer);
     process.exit(0);
   }, 60_000);
 }
@@ -516,8 +556,7 @@ async function boot(rt) {
     const cli = path.join(REPO, "node_modules", "@tauri-apps", "cli", "tauri.js");
     // --no-watch: otherwise the CLI waits for an edit after a failed build, and rebuilds the app under a running check.
     const dev = [process.execPath, cli, "dev", "--no-watch", "--config", path.join("src-tauri", "tauri.mock.conf.json")];
-    const [cmd, ...args] = rt.onScreen ? dev : onHiddenDesktop(rt, dev);
-    const tauri = spawnLogged(rt, "tauri", cmd, args, env);
+    const tauri = spawnLogged(rt, "tauri", "powershell.exe", onDesktop(rt, dev), env);
     await httpOk(rt.url, 60_000, tauri);
     // The window opens after the shell is compiled. The first time that takes minutes.
     await httpOk(`http://127.0.0.1:${rt.cdpPort}/json/version`, 600_000, tauri);
@@ -583,12 +622,12 @@ async function ensureDebugBinary(rt, env) {
   const start = Date.now();
   while (!fs.existsSync(bin)) {
     if (Date.now() - start > 600_000) throw new Error("tauri:mock did not produce src-tauri/target/debug/zoochattr within 10 minutes");
-    if (!alive(child.pid)) throw new Error("tauri:mock exited before the debug shell existed. See logs/compile.log in the run directory.");
+    if (!running(child)) throw new Error("tauri:mock exited before the debug shell existed. See logs/compile.log in the run directory.");
     await new Promise((r) => setTimeout(r, 1000));
   }
   logLine(rt, "debug shell compiled; stopping the compile launch so tauri-driver can start it");
-  killPidTree(child.pid);
-  delete rt.pids.compile;
+  endChild(child);
+  delete rt.children.compile;
   await new Promise((r) => setTimeout(r, 1000));
   if (!(await portFree(17420))) throw new Error("port 17420 still taken after stopping the compile launch");
 }
@@ -1238,8 +1277,9 @@ async function doSideEffect(rt) {
 
 async function doDoctor(rt) {
   const problems = [];
-  for (const [name, pid] of Object.entries(rt.pids)) {
-    if (!alive(pid)) problems.push(`${name} pid ${pid} is not running`);
+  const pids = childPids(rt);
+  for (const [name, pid] of Object.entries(pids)) {
+    if (!pid) problems.push(`${name} has ended`);
   }
   let mockUp = false;
   try {
@@ -1301,7 +1341,7 @@ async function doDoctor(rt) {
     mockUp,
     viteStatus,
     window: windowInfo,
-    pids: rt.pids,
+    pids,
     otherZoo,
     touchedOtherZoo: false,
     verifyGuard: guard,
@@ -1330,9 +1370,8 @@ async function shutdown(rt) {
     }
   }
   for (const name of ["tauri", "tauri-driver", "vite", "compile", "mock"]) {
-    killPidTree(rt.pids[name]);
+    endChild(rt.children[name]);
   }
-  killPidTree(process.pid === rt.daemonPid ? null : rt.daemonPid);
   // Give WebKit a moment to drop the window before the caller removes the runtime dir.
   await new Promise((r) => setTimeout(r, 400));
   if (rt.surface === "desktop") forgetVerifyLogin();
@@ -1373,33 +1412,34 @@ async function handle(rt, body) {
   }
 }
 
-async function callDaemon(cmd, extra = {}) {
+async function callDaemon(cmd, extra = {}, timeoutMs = 120_000) {
   const pointer = readPointer();
-  if (!pointer?.daemonPort || !alive(pointer.daemonPid)) {
+  if (!pointer || !(await answers(pointer))) {
     throw new Error("No live verification instance. Run launch first.");
   }
   const res = await fetch(`http://127.0.0.1:${pointer.daemonPort}/cmd`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ cmd, ...extra }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const json = await res.json();
-  if (!res.ok || json.ok === false) {
-    throw new Error(json.error || `command ${cmd} failed`);
-  }
+  // Not `json.ok`: a doctor report with problems is an answer, and its list has to be printed.
+  if (json.error) throw new Error(json.error);
   return json;
 }
 
 async function launch(visible) {
   const existing = readPointer();
-  if (existing && alive(existing.daemonPid)) {
+  if (existing && ((await answers(existing)) || isHarness(existing))) {
     throw new Error(`A verification instance is already running (pid ${existing.daemonPid}, evidence ${existing.evidenceDir}). Run cleanup before launching another.`);
   }
   if (existing?.runtimeDir && fs.existsSync(existing.runtimeDir)) {
     removeRuntime(existing.runtimeDir);
   }
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon", ...(visible ? ["--visible"] : [])], {
+  const runId = nowId();
+  // The run id in the command line is how `isHarness` knows this process again.
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon", runId, ...(visible ? ["--visible"] : [])], {
     cwd: REPO,
     env: process.env,
     detached: true,
@@ -1411,21 +1451,33 @@ async function launch(visible) {
   while (Date.now() - start < 720_000) {
     await new Promise((r) => setTimeout(r, 500));
     const pointer = readPointer();
-    if (!pointer || pointer.daemonPid !== child.pid) continue;
-    if (pointer.ready) {
+    if (pointer?.runId === runId && pointer.ready) {
       process.stdout.write(`${JSON.stringify({ ok: true, ...pointer }, null, 2)}\n`);
       return;
     }
-    if (pointer.error) {
-      throw new Error(pointer.error);
-    }
-    if (!alive(child.pid)) {
-      const errorFile = path.join(pointer.evidenceDir || "", "launch-error.txt");
-      const detail = fs.existsSync(errorFile) ? fs.readFileSync(errorFile, "utf8") : "daemon exited";
-      throw new Error(detail);
+    if (!running(child)) {
+      const errorFile = path.join(REPO, "verification-evidence", runId, "launch-error.txt");
+      throw new Error(fs.existsSync(errorFile) ? fs.readFileSync(errorFile, "utf8").replace(/^Error: /, "") : `the harness ended with code ${child.exitCode}`);
     }
   }
   throw new Error("launch timed out after 12 minutes. See verification-evidence for launch.txt.");
+}
+
+/** Deletes what a run left in the temp folder: its data and the pointer to it. */
+function forgetRun({ runId, runtimeDir }) {
+  let removedRuntime = null;
+  let deleteError = null;
+  if (runtimeDir && fs.existsSync(runtimeDir)) {
+    try {
+      removeRuntime(runtimeDir);
+      removedRuntime = runtimeDir;
+    } catch (err) {
+      deleteError = String(err.message || err);
+    }
+  }
+  if (readPointer()?.runId === runId) fs.rmSync(POINTER, { force: true });
+  if (fs.existsSync(POINTER_DIR) && fs.readdirSync(POINTER_DIR).length === 0) fs.rmdirSync(POINTER_DIR);
+  return { removedRuntime, deleteError };
 }
 
 async function cleanup() {
@@ -1434,51 +1486,17 @@ async function cleanup() {
     process.stdout.write("nothing to clean up\n");
     return;
   }
-  if (alive(pointer.daemonPid) && pointer.daemonPort) {
-    try {
-      await fetch(`http://127.0.0.1:${pointer.daemonPort}/cmd`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cmd: "shutdown" }),
-        signal: AbortSignal.timeout(20_000),
-      });
-    } catch {
-      killPidTree(pointer.daemonPid);
+  try {
+    await callDaemon("shutdown", {}, 20_000);
+    const start = Date.now();
+    while (alive(pointer.daemonPid) && Date.now() - start < 8000) {
+      await new Promise((r) => setTimeout(r, 200));
     }
-  } else if (pointer.daemonPid) {
-    killPidTree(pointer.daemonPid);
+  } catch {
+    // It has ended, or it hangs.
   }
-  const start = Date.now();
-  while (pointer.daemonPid && alive(pointer.daemonPid) && Date.now() - start < 8000) {
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  if (pointer.daemonPid && alive(pointer.daemonPid)) {
-    const children = descendants(pointer.daemonPid);
-    try {
-      process.kill(pointer.daemonPid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-    for (const child of children) {
-      try {
-        process.kill(child, "SIGKILL");
-      } catch {
-        // already gone
-      }
-    }
-  }
-  let removedRuntime = null;
-  let deleteError = null;
-  if (pointer.runtimeDir && fs.existsSync(pointer.runtimeDir)) {
-    try {
-      removeRuntime(pointer.runtimeDir);
-      removedRuntime = pointer.runtimeDir;
-    } catch (err) {
-      deleteError = String(err.message || err);
-    }
-  }
-  if (fs.existsSync(POINTER)) fs.rmSync(POINTER);
-  if (fs.existsSync(POINTER_DIR) && fs.readdirSync(POINTER_DIR).length === 0) fs.rmdirSync(POINTER_DIR);
+  if (isHarness(pointer)) await endHarness(pointer.daemonPid);
+  const { removedRuntime, deleteError } = forgetRun(pointer);
   const evidence = pointer.evidenceDir;
   process.stdout.write(`${JSON.stringify({ ok: deleteError == null, removedRuntime, deleteError, evidenceKept: evidence, evidenceStillThere: evidence ? fs.existsSync(evidence) : false }, null, 2)}\n`);
   if (deleteError) process.exitCode = 1;
@@ -1507,14 +1525,13 @@ function flagsToBody(flags) {
 
 async function main() {
   const [command, sub, ...rest] = process.argv.slice(2);
-  const visible = sub === "--visible";
   try {
     if (command === "daemon") {
-      await runDaemon(visible);
+      await runDaemon(sub, rest.includes("--visible"));
       return;
     }
     if (command === "launch") {
-      await launch(visible);
+      await launch(sub === "--visible");
       return;
     }
     if (command === "doctor") {
@@ -1573,7 +1590,7 @@ function assertVerifyGuard(text) {
 function ourPidSet(rt) {
   const tree = processTree();
   const ids = new Set();
-  for (const pid of [rt.daemonPid, ...Object.values(rt.pids ?? {})]) {
+  for (const pid of [rt.daemonPid, ...Object.values(childPids(rt))]) {
     if (!pid) continue;
     ids.add(pid);
     for (const child of descendants(pid, tree)) ids.add(child);

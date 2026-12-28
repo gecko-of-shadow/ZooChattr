@@ -1,6 +1,6 @@
 # Read only and hide the UI
 
-Read only hides the message box so you cannot chat by accident. Ctrl+Shift+R toggles it, and so does Settings → Chat & mentions. Ctrl+Shift+H hides the message box, the view switch and the gear; the chats' names stay. A "Show UI" button brings them back. Beside it is a Read only button.
+Read only hides the message box so you cannot chat by accident. Ctrl+Shift+R toggles it, and so does Settings → Chat & mentions. Ctrl+Shift+H hides the message box, the view switch and the gear; the chats' names stay. A "Show UI" button brings them back. Beside it is a Read only button, which says "Reading" while Read only is on.
 
 ## Sub-features
 

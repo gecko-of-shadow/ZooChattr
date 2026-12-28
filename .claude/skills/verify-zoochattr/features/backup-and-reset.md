@@ -30,8 +30,8 @@ Preconditions:
 
 ## Gotchas
 
-- Reset asks twice. One click only arms "Really reset?" and does not change settings.
-- Reset keeps `channels`, the panes and the login. It does not empty the window. The hint on the row says "Keeps your channels and login."
+- Reset asks twice. One click only arms "Really reset?" for four seconds and does not change settings.
+- Reset keeps `channels` and the login, and it does not empty the window. The view goes back to 4: from 6 or 9, the chats after the fourth leave the grid but stay in the app. The hint on the row says "Keeps your channels and login."
 - Do this after you have copied any `settings.json` you still need. Cleanup deletes the data directory anyway.
 - The on-disk `settings.json` is the live file. The backup is a separate download. They are not the same path. Do not copy `settings.json` and call it the backup.
 - On Linux the harness cannot say where the download goes. It lands where the webview puts it.

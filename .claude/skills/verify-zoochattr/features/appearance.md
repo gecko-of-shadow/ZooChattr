@@ -32,4 +32,4 @@ Preconditions:
 - Theme buttons use `aria-pressed`, not a radio role. Match the button name `Name: Tag`.
 - Auto does not set `skin` to a concrete theme by itself. `skin` stays `"auto"` and the two dropdowns are `autoLightSkin` and `autoDarkSkin`. On Linux the window does not follow a Windows light/dark change. Record that the live switch was not observed.
 - High contrast and the colorblind themes must keep body text readable. A screenshot of unreadable text fails the journey.
-- The boot screen already paints a theme before settings load. Judge the theme after the panes are up, not during "Loading your chats…".
+- The boot screen already paints a theme before settings load. Judge the theme after the panes are up, not on the boot screen.

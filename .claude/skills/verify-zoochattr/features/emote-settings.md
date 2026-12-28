@@ -24,7 +24,7 @@ Preconditions:
 - Do not force a provider error through the mock's fail route. If the mock is healthy, Emote problems stays empty. Report that emptiness; do not manufacture a failure.
 
 - **Open Emotes.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear` then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Emotes"`. The navigation is "Settings sections". The size group is the radiogroup "Emote size".
-- **Size.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role radio --name "2×"`. If more than one "2×" exists, Settings search has duplicated a row; clear the search box first. `side-effect` shows `"emoteSize": 2`.
+- **Size.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role radio --name "2×"`. `side-effect` shows `"emoteSize": 2`.
 - **Motion.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role radio --name "On hover"` (radiogroup "Moving emotes"). `side-effect` shows `"emoteAnimation": "hover"`.
 - **Source.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role switch --name "7TV"`. `side-effect` shows `"7tv": false` in `emoteProviders`. Run the same command again to turn it back on.
 - **Problems.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "No problems so far."`.
@@ -35,4 +35,4 @@ Preconditions:
 
 - "2×" search in Settings normalizes the multiply sign, so searching `2x` still finds the row. That is search, not the size change. Change the radio, then read `settings.json`.
 - Remember emotes caches lists in the webview (`localStorage` inside the webview profile under the data dir). Turning it off does not delete `settings.json`.
-- A warning beside a chat's name (`data-testid=emote-note-<login>`) means a provider failed for that channel. On a healthy mock there is no warning. Do not treat a missing warning as a skipped check of the failure list.
+- A warning beside a chat's name (`data-testid=emote-note-<login>`) means that a provider failed for that channel, or for all channels. On a healthy mock there is no warning. Do not treat a missing warning as a skipped check of the failure list.

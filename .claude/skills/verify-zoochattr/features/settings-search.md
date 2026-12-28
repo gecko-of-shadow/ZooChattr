@@ -6,7 +6,7 @@ The gear opens Settings over the right side of the window. Chat keeps running be
 
 - `settings-open` opens from the gear.
 - `settings-section` shows one section.
-- `settings-search-hit` keeps rows whose label, hint, or choice matches every word.
+- `settings-search-hit` keeps the rows that contain every word in their label, hint, choices or section name.
 - `settings-search-miss` says nothing matches.
 - `settings-close` closes with Esc or "Close settings".
 

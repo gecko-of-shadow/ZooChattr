@@ -1,6 +1,6 @@
 # Spell check
 
-With the message box focused, misspelled words get a wavy underline, and fixes for the word show above the box. Emotes, names, commands, and links are left alone. On Windows the app asks Windows' own spell checker. Click a fix, or press Alt+1 to Alt+3. Right-click a misspelling for suggestions, "Add to dictionary", or "Ignore".
+With the message box focused, misspelled words get a wavy underline, and fixes for the word show above the box. Emotes, names, commands, and links are left alone. On Windows the app asks Windows' own spell checker, or a built-in dictionary if Windows doesn't have the language. Click a fix, or press Alt+1 to Alt+3. Right-click a misspelling for suggestions, "Add to dictionary", or "Ignore".
 
 ## Sub-features
 

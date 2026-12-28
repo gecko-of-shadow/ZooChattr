@@ -3,6 +3,8 @@
 #
 #   hidden-desktop.ps1 <name for the desktop> <process id> <program> [arguments, without quotes in them]
 #
+# The name Default is the desktop that the owner sees. `launch --visible` uses it.
+#
 # Nobody can see or close such a window. So everything the program started ends together with the program, with this
 # script, or with the process <process id>, whichever goes first. The exit code is the program's.
 #

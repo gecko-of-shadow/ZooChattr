@@ -29,7 +29,7 @@ Preconditions:
 ## Gotchas
 
 - With blocks for two channels, every switch name exists twice. Add `--nth`, or keep to one block.
-- The box takes any name, also one that you have not added. The buttons are your channels.
+- The box takes any channel name, also one that you have not added. The buttons are your channels that have no block yet.
 - Feature ids in `settings.json` are the stored ids (`emotePicker`, and the other ids in the override checklist), not the on-screen sentences. Read the array and the missing button. Both must agree.
 - A global off switch hides the feature everywhere. This recipe fails if `emotePicker` becomes false.
 - Narrow chats show the smiley only while the caret is in the box. Click the box before you say that it is absent.

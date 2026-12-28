@@ -1,6 +1,6 @@
 # Updates
 
-ZooChattr checks GitHub for a newer portable build on launch and every few hours when "Check for updates automatically" is on. About & data has "Check now". Install downloads a portable zip only after the app checks that it is a release of this repository and that its SHA-256 matches the published `.sha256` file. Install keeps the data folder.
+ZooChattr checks GitHub for a newer portable build on launch and every few hours when "Check for updates automatically" is on. About & data has "Check now". Install downloads the portable zip only from a release of this repository, and puts it in place only when its SHA-256 matches the published `.sha256` file. It keeps the data folder.
 
 ## Sub-features
 
@@ -12,7 +12,7 @@ ZooChattr checks GitHub for a newer portable build on launch and every few hours
 
 - Gear → About & data.
 - Choose "Check now" (`data-testid=check-updates`).
-- A newer build adds a button whose name is `Install` plus the release tag (`data-testid=install-update`). There is no button named "Install update". Do not choose it. On the browser stand-in that button is disabled because install only runs inside Tauri.
+- A newer build adds a button whose name is `Install` plus the release tag (`data-testid=install-update`). There is no button named "Install update". Do not choose it. On the browser stand-in it never comes up, because the app has no version there.
 
 ## Driving it with verify-zoochattr
 
@@ -26,6 +26,6 @@ Preconditions:
 
 ## Gotchas
 
-- Outside verify mode, `install-update` is absent until a newer release exists. On the browser stand-in it is disabled (`isTauri` is false) when it does appear. A missing button is not the same as a disabled button named "Install update".
+- Outside verify mode, `install-update` is absent until a newer release exists. On the browser stand-in it is always absent (the version is `dev`).
 - Automatic checks run at startup only when verify mode is off. In verify mode the timer is not armed. A toast about an update during `launch` means the guard failed.
 - The hash check is inside the install path. Verification must not download a release to "see if the hash works" unless that is the explicit journey, and it must not point the installer at a different repository.

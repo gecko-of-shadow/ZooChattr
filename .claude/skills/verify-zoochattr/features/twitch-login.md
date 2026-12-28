@@ -11,7 +11,7 @@ Login uses Twitch's device code. ZooChattr shows a code, the person approves it 
 
 ## How to get to it (user POV)
 
-- Choose "Log in to chat" beside the focused chat's name, or "Log in with Twitch" in Settings → Account & history.
+- Choose "Log in to chat" ("Log in" in a narrow chat) beside the focused chat's name, or "Log in with Twitch" in Settings → Account & history.
 - Choose "Get a login code". ZooChattr opens twitch.tv/activate in the browser.
 - On the mock, the code approves itself. On real Twitch, enter the code on that page.
 - Log out from Settings → Account & history.

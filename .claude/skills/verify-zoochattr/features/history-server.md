@@ -1,6 +1,6 @@
 # History server
 
-A history server is your own chat logger. ZooChattr asks it at startup for lines it missed while closed. Settings stores the address. The read token is stored with the Twitch login, not in `settings.json` and not in a backup. The mock speaks the same read API on `http://127.0.0.1:17423` with read token `mock-read-token`.
+A history server is your own chat logger. ZooChattr asks it for the lines it missed: at startup, when you add a channel, and after a lost connection. Settings stores the address. The read token is stored with the Twitch login, not in `settings.json` and not in a backup. The mock speaks the same read API on `http://127.0.0.1:17423` with read token `mock-read-token`.
 
 ## Sub-features
 
@@ -13,7 +13,7 @@ A history server is your own chat logger. ZooChattr asks it at startup for lines
 
 - Gear → Account & history → History server.
 - Paste the address and the read token. Choose Save.
-- The line under the form says whether it connected.
+- After a new token, the line under the form says whether it connected.
 
 ## Driving it with verify-zoochattr
 
@@ -32,7 +32,7 @@ Preconditions:
 
 ## Gotchas
 
-- Filling missed chat needs lines the logger actually stored, then a restart. The mock starts with nothing stored. Do not POST `/__history` to seed lines; that is a test hook. Stop at the "doesn't record" status.
+- Filling missed chat needs lines the logger actually stored, then a start, a new channel or a new connection. It also needs "Remember chat history" on. The mock starts with nothing stored. Do not POST `/__history` to seed lines; that is a test hook. Stop at the "doesn't record" status.
 - `http://` is accepted only for `127.0.0.1` and `localhost`. Any other host must be `https`. A bad address does not save.
 - The README in `logger/` says the fields live under Settings → Window. The window puts them under Account & history. Follow the window.
 - A built-in `VITE_HISTORY_SERVER` is not set in `.env.mock`. The address field starts empty. Releases may show a built-in address; clearing it and saving turns that off (`historyServerOff`).

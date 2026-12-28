@@ -43,7 +43,7 @@ What launch starts, in order:
 Windows desktop:
 
 - The Tauri CLI with `src-tauri/tauri.mock.conf.json`, as `npm run tauri:mock` runs it, but with `--no-watch`: changed Rust code needs a new launch. It starts Vite on port 17420 and opens the WebView2 window.
-- `scripts/hidden-desktop.ps1` puts all of that on the hidden desktop and ends it together with the harness, even if the harness crashes. A hidden run that gets no command for two hours ends itself. That desktop has no taskbar, so there is no tray icon.
+- `scripts/hidden-desktop.ps1` puts all of that on the hidden desktop (with `--visible`, on the owner's) and ends it together with the harness, even if the harness crashes. A hidden run that gets no command for two hours ends itself. That desktop has no taskbar, so there is no tray icon.
 - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 --mute-audio`.
 - Playwright attaches with `connectOverCDP` to that WebView2 page. Do not also open Chrome.
 
@@ -58,7 +58,7 @@ Ready means the window is usable, not merely that a port answers. Launch returns
 
 `VERIFY_SURFACE=browser` is a labeled stand-in: headless Chrome on `http://127.0.0.1:17440` (`npm run dev:mock`'s port) against the same mock. Doctor reports `"drive": "browser-stand-in"`. It does not open the Tauri window, does not write `settings.json`, and stores preferences in that Chrome profile's `localStorage` key `zoochattr.settings`. Use it only when the desktop shell cannot start, and say so in the result. A stand-in pass does not prove tray, single-instance, the credential store, or `settings.json`.
 
-Mock login is not a real Twitch login. The device code is always `GECKO123`, it auto-approves after two polls, and the user is `GeckoTester`. The line `welcome to #geckotown, grab a warm rock` exists only in `scripts/mock-twitch.mjs`. If that line never appears, you are not on the mock. After it, the mock keeps sending a line to each open channel every few seconds, so unread counts, mentions and "New since you left" come up by themselves.
+Mock login is not a real Twitch login. The device code is always `GECKO123`, it auto-approves after two polls, and the user is `GeckoTester`. The line `welcome to #geckotown, grab a warm rock` exists only in `scripts/mock-twitch.mjs`. If that line never appears, you are not on the mock. After it, the mock keeps sending a line to each open channel every few seconds, so unread counts, "New since you left" and, after the login, mentions come up by themselves.
 
 ### What the harness keeps inside a run
 
@@ -72,6 +72,8 @@ On Windows and on the stand-in:
 
 WebDriver on Linux can hold back none of these. There, turn off the sound of the machine, do not choose links (logging in still opens the mock's own page in the browser), turn off "Fill in from recent-messages" (Settings → Account & history) before you add a channel, and log out before cleanup.
 
+Pictures still come from the internet: Twitch's badges, and its emotes in a chat line, from `static-cdn.jtvnw.net`, and BTTV's emotes from `cdn.betterttv.net`. Their addresses name no channel.
+
 ## Doctor
 
 Run this first whenever something looks wrong. It does not click, type, or save settings.
@@ -82,7 +84,7 @@ node .claude/skills/verify-zoochattr/scripts/verify.mjs doctor
 
 Exit code 0 and `"worthDriving": true` means: the processes this launch started are alive, mock port 17423 accepts connections, the dev server returns a status below 500, the page can be read, and (Linux desktop) the ZooChattr window is on screen. It rewrites `doctor.json` in the evidence directory. `panes` says what the page shows: `empty` counts the panes with "Pick a channel", and `chats` names the open chats. `"onScreen": false` is normal on Windows: the window is on the hidden desktop. `"settingsJson": false` is expected before the first preference change. `"standIn": true` means do not claim the desktop shell was checked.
 
-If `worthDriving` is false, stop. Do not point the recipe at a different app to make it pass.
+If `worthDriving` is false, stop: `problems` says what is wrong. Do not point the recipe at a different app to make it pass.
 
 ## Drive
 
@@ -180,7 +182,7 @@ Proof standard:
 node .claude/skills/verify-zoochattr/scripts/verify.mjs cleanup
 ```
 
-This sends shutdown to the daemon started by `launch`, then ends that pid and its child processes (mock, Vite, the Tauri CLI or `tauri-driver` and WebKitWebDriver, the `zoochattr` binary it spawned). It does not signal by process name, and it does not signal a ZooChattr it did not start. It deletes the temp runtime directory only when that path is inside `%TEMP%\zoochattr-verify` or `/tmp/zoochattr-verify` (a child of that directory, not the directory itself and not a sibling such as `zoochattr-verify-evil`). Otherwise it refuses and leaves the path in place. Evidence under `verification-evidence/<runId>/` stays. After every failed launch, run cleanup before trying again so ports are free.
+This asks the daemon started by `launch` to shut down, and the daemon ends everything it started (mock, Vite, the Tauri CLI or `tauri-driver` and WebKitWebDriver, the `zoochattr` binary). If the daemon does not react, cleanup ends it, but only when the command line of that process shows this run's id. The process id alone proves nothing: after a crash, Windows gives it to another program. Cleanup does not signal by process name, and it does not signal a ZooChattr it did not start. It deletes the temp runtime directory only when that path is inside `%TEMP%\zoochattr-verify` or `/tmp/zoochattr-verify` (a child of that directory, not the directory itself and not a sibling such as `zoochattr-verify-evil`). Otherwise it refuses and leaves the path in place. Evidence under `verification-evidence/<runId>/` stays. A launch that fails, and a hidden run that ends itself, clean up on their own.
 
 Confirm the evidence directory still exists after cleanup before calling the run done.
 

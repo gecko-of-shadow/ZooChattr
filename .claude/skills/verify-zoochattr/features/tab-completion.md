@@ -12,7 +12,7 @@ Tab finishes an emote or a chatter name in the message box. The first Tab fills 
 ## How to get to it (user POV)
 
 - Focus the message box of a joined channel you are logged into.
-- Type at least two letters and press Tab.
+- Type at least two letters, or `@`, and press Tab.
 - Press Tab again to cycle, or click a row in the strip ("Suggestions").
 
 ## Driving it with verify-zoochattr
@@ -31,7 +31,7 @@ Preconditions:
 
 ## Gotchas
 
-- Tab completion needs two characters (`MIN_TYPED`). One letter does not open the strip.
+- Tab completion needs two characters (`MIN_TYPED`). One letter does not open the strip. After `@` it needs none: `@` alone offers the people who spoke last.
 - Enter sends when the strip is closed. Look at the strip before you press it.
-- The feature is off when Settings → Emotes turns off "Tab to complete emotes and names", or when the per-channel override turns it off for this channel. The strip then never appears.
-- Names come from people who have spoken in that channel. On the mock that is TokayTom at first, then the others as their lines come in, plus you after you send.
+- The feature is off when Settings → Emotes turns off "Tab finishes emote and chatter names", or when the per-channel override turns it off for this channel. The strip then never appears.
+- Names come from people who have spoken in that channel. On the mock that is TokayTom at first, then the others as their lines come in. Your own name never comes up.

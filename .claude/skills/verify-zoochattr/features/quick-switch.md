@@ -33,4 +33,4 @@ Preconditions:
 
 - Ctrl+K in a normal browser is the location bar. In the Tauri webview the page handler runs. On the browser stand-in, confirm the dialog opened; if Chrome stole the key, the stand-in did not exercise the shortcut and the click path is not a substitute you should silently call a pass. Report it.
 - Alt+Enter is the grid drop. Plain Enter opens single view.
-- Alt+Enter takes the pane under the pointer, or else the focused one. Do it from the grid: in view 1 it changes the grid that you don't see.
+- Alt+Enter takes the pane that the pointer went into last (a click, Tab or Ctrl+number counts as well), or else the focused one. Do it from the grid: in view 1 it changes the grid that you don't see.

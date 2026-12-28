@@ -30,8 +30,8 @@ Preconditions:
 ## Gotchas
 
 - Checking the file one second after the line appears fails even when history works. The flush interval is 30 seconds.
-- One click on "Clear history…" deletes nothing.
+- One click on "Clear history…" deletes nothing. The second one counts only within four seconds.
 - The mock keeps sending lines, so with the switch on the file comes back after a clear. Look right after the toast.
 - `settings.json` does not contain the messages. The jsonl file does.
 - Clear and the off switch both delete history. Do not run both and then wonder which one deleted it. Run one, confirm, then the other on a new line if you need both.
-- A release build's folder is `ZooChattr-data` next to the exe unless `ZOOCHATTR_DATA_DIR` is set. This harness always sets that variable.
+- A release build's folder is `ZooChattr-data` next to the exe, or in the user's app data if that place can't be written, unless `ZOOCHATTR_DATA_DIR` is set. This harness always sets that variable.
