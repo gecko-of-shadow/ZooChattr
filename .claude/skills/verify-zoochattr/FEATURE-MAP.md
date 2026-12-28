@@ -27,6 +27,6 @@ The index with shared preconditions is [features/README.md](features/README.md).
 | Backup and reset | Back up writes a JSON file with channels and preferences and without a Twitch token. Reset returns the theme and switches to defaults. | [features/backup-and-reset.md](features/backup-and-reset.md) |
 | Updates | In verify mode, Check now says GitHub was not contacted and does not add an Install button. Do not install. | [features/updates.md](features/updates.md) |
 | Window, tray, and startup | The title bar at the top edge, close to tray, Quit confirmation, and Start with Windows. The Startup shortcut exists only on Windows. | [features/window-and-tray.md](features/window-and-tray.md) |
-| Reply | After login, point at a chat line and choose Reply. A line above the chat's name says "Replying to" and the name. | [features/reply.md](features/reply.md) |
+| Reply | After login, point at a chat line and choose Reply. A line above the message box says "Replying to" and the name. | [features/reply.md](features/reply.md) |
 
 Text to speech (Settings → Text to speech) has no recipe. It needs a real Google key, and the mock does not stand in for Google.

@@ -4,8 +4,8 @@
   "surface": "desktop",
   "drive": "webview-cdp",
   "platform": "win32",
-  "version": "0.8.0",
-  "dataDir": "%TEMP%\\zoochattr-verify\\20261227-193420-uryr\\data",
+  "version": "0.8.1",
+  "dataDir": "%TEMP%\\zoochattr-verify\\20261227-201133-m00e\\data",
   "url": "http://127.0.0.1:17420",
   "panes": {
     "empty": 4,
@@ -16,8 +16,8 @@
   "viteStatus": 200,
   "window": null,
   "pids": {
-    "mock": 29120,
-    "tauri": 37984
+    "mock": 17604,
+    "tauri": 12484
   },
   "otherZoo": [
     {

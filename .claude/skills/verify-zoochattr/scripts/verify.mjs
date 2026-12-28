@@ -1061,7 +1061,7 @@ async function doKey(rt, body) {
   return { ok: true };
 }
 
-/** Gives the page another size, so a small window's layout shows. Without a size it gets the window's own size back. */
+/** Gives the page another size. Without a size it gets the window's own size back. */
 async function doResize(rt, body) {
   if (!rt.page) throw new Error("browser resize works on Windows and on the browser stand-in only");
   // One session for both: a size can only be taken back by the session that set it.

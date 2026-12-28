@@ -34,5 +34,4 @@ Preconditions:
 - If the code is not `GECKO123`, you are on real Twitch. The journey then waits for a person at twitch.tv/activate. Leave it failed. Do not paste a token into the webview.
 - No Client ID: the dialog asks for one instead of "Get a login code". Mock mode always has `mock-client-id` from `.env.mock`. An empty `TWITCH_CLIENT_ID` on a non-mock build stops here.
 - The mock approves after two polls. That is the mock, not a Twitch approval. Write that in the result.
-- In a small window `login-prompt` is the whole message in the bottom bar, and a click in its middle does nothing. Use `--role button --name "Log in with Twitch"` there.
 - "Sign in again to see follows." in the channel picker is a second login when the saved token lacks `user:read:follows`. The mock's new logins include it.

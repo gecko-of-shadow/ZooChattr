@@ -6,7 +6,7 @@
     - button "Log in to chat"
     - log:
       - button "Reply to TokayTom"
-      - time: 19:34
+      - time: 20:11
       - img "VIP"
       - button "TokayTom"
       - text: ":welcome to #geckotown, grab a warm rock"
@@ -14,9 +14,9 @@
   - button "Pick a channel"
   - button "Pick a channel"
   - 'radiogroup "View: how many chats"':
-    - radio "4 chats, 2 by 2" [checked]: "4"
+    - radio "4 chats" [checked]: "4"
   - button "Settings"
-  - status "Connected · anonymous"
+  - status: Connected · anonymous
 - region "Notifications alt+T"
 - text: ZooChattr
 - group "Window":

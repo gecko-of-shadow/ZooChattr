@@ -1,9 +1,9 @@
-[2026-12-28T01:34:20.238Z] daemon listening on 127.0.0.1:63207
-[2026-12-28T01:34:20.381Z] started mock pid 29120: <node>\node.exe <repo>\scripts\mock-twitch.mjs
-[2026-12-28T01:34:20.660Z] mock HTTP is accepting connections on 17423 (GET / is 404; that is enough)
-[2026-12-28T01:34:20.675Z] started tauri pid 37984: <node>\node.exe <repo>\node_modules\@tauri-apps\cli\tauri.js dev --config src-tauri\tauri.mock.conf.json
-[2026-12-28T01:34:26.720Z] attached to WebView2 page http://127.0.0.1:17420/
-[2026-12-28T01:34:27.006Z] saved page screenshot <repo>\verification-evidence\20261227-193420-uryr\launch-page.png
-[2026-12-28T01:34:27.008Z] verify guard ok
-[2026-12-28T01:34:31.094Z] left other ZooChattr processes alone: 21928
-[2026-12-28T01:34:31.097Z] ready surface=desktop drive=webview-cdp
+[2026-12-28T02:11:33.518Z] daemon listening on 127.0.0.1:53292
+[2026-12-28T02:11:33.605Z] started mock pid 17604: <node>\node.exe <repo>\scripts\mock-twitch.mjs
+[2026-12-28T02:11:33.862Z] mock HTTP is accepting connections on 17423 (GET / is 404; that is enough)
+[2026-12-28T02:11:33.869Z] started tauri pid 12484: <node>\node.exe <repo>\node_modules\@tauri-apps\cli\tauri.js dev --config src-tauri\tauri.mock.conf.json
+[2026-12-28T02:11:38.820Z] attached to WebView2 page http://127.0.0.1:17420/
+[2026-12-28T02:11:39.405Z] saved page screenshot <repo>\verification-evidence\20261227-201133-m00e\launch-page.png
+[2026-12-28T02:11:39.407Z] verify guard ok
+[2026-12-28T02:11:42.894Z] left other ZooChattr processes alone: 21928
+[2026-12-28T02:11:42.896Z] ready surface=desktop drive=webview-cdp

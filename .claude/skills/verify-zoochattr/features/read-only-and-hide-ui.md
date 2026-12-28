@@ -31,6 +31,5 @@ Preconditions:
 
 - Ctrl+Shift+R is Chrome's hard reload. The app calls preventDefault. If the page reloads to the boot screen, the key never reached the app and the check failed.
 - "Show UI" and the floating Read only button exist only while the UI is hidden (`data-testid=show-chrome` and `data-testid=read-only-toggle`).
-- In a small window there is no "Read only" button beside the name. The bar at the bottom says "Read only: the message box is hidden. Ctrl+Shift+R shows it again." (`data-testid=bottom-bar-read-only`). It is only text; press the keys.
 - Esc does not leave read only.
 - Settings can stay open while the UI hides; the panel is not part of it.

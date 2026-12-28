@@ -1,6 +1,6 @@
 # Reply
 
-Point at a chat line and choose the arrow at its end to answer that message. A line above the chat's name shows "Replying to @name" and the start of their text. Esc or the X clears it. Clicking the name still only inserts an `@mention`; it does not start a reply. Replying needs the login.
+Point at a chat line and choose the arrow at its end to answer that message. A line above the message box shows "Replying to @name" and the start of their text. Esc or the X clears it. Clicking the name still only inserts an `@mention`; it does not start a reply. Replying needs the login.
 
 ## Sub-features
 

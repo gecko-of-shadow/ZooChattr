@@ -5,7 +5,7 @@ description: "Drive ZooChattr, the Tauri 2 desktop Twitch chat window, the way a
 
 # Verify ZooChattr
 
-ZooChattr is a Windows desktop app (Tauri 2 webview + React). The user touches one main window without a Windows title bar. The chats go up to the window's edges. The line under them holds the chats' names, the message box, the view switch and the gear. In a small window the names are on top and the rest is in a bar at the bottom. Settings opens inside that same window. There is no router. A second surface, `npm run dev`, is the same React UI in a browser and does not write `settings.json`. The Cloudflare worker in `logger/` is a separate app; this skill only drives the History server fields inside ZooChattr.
+ZooChattr is a Windows desktop app (Tauri 2 webview + React). The user touches one main window without a Windows title bar. The chats go up to the window's edges. The line under them holds the chats' names, the message box, the view switch and the gear. That look is the same at every window size; a narrow window only puts the chats into fewer columns. Settings opens inside that same window. There is no router. A second surface, `npm run dev`, is the same React UI in a browser and does not write `settings.json`. The Cloudflare worker in `logger/` is a separate app; this skill only drives the History server fields inside ZooChattr.
 
 The harness is `verify.mjs` in this folder. It is executable. From the repo root:
 
@@ -34,7 +34,7 @@ Preconditions on either OS:
 
 What launch starts, in order:
 
-1. `node scripts/mock-twitch.mjs` — IRC `ws://127.0.0.1:17422`, HTTP `http://127.0.0.1:17423`. This is the production boundary stand-in from the README (`.env.mock`): Twitch IRC, device login, Helix, 7TV, BTTV, FFZ, and the history-server read API. GitHub update checks are not mocked. `ZOOCHATTR_VERIFY=1` skips them, so this launch does not call `api.github.com`.
+1. `node scripts/mock-twitch.mjs` — IRC `ws://127.0.0.1:17422`, HTTP `http://127.0.0.1:17423`. This is the production boundary stand-in from `docs/DEVELOPMENT.md` (`.env.mock`): Twitch IRC, device login, Helix, 7TV, BTTV, FFZ, and the history-server read API. GitHub update checks are not mocked. `ZOOCHATTR_VERIFY=1` skips them, so this launch does not call `api.github.com`.
 2. Vite in mock mode.
 3. The Tauri window, with `ZOOCHATTR_VERIFY=1` and `ZOOCHATTR_DATA_DIR` set to a new empty directory under the OS temp dir (`%TEMP%\zoochattr-verify\<runId>\data` on Windows, `/tmp/zoochattr-verify/<runId>/data` on Linux). Inherited `TWITCH_CLIENT_ID`, `VITE_TWITCH_*`, `VITE_7TV*`, `VITE_BTTV*`, `VITE_FFZ*`, and `VITE_HISTORY*` are removed and replaced with the mock values from `.env.mock`. `VITE_HISTORY_SERVER` is not set.
 
@@ -48,7 +48,7 @@ Linux desktop:
 
 - Vite mock mode on `http://127.0.0.1:17420` (the `devUrl` in `src-tauri/tauri.conf.json`).
 - `tauri-driver` (`tauri-driver` 2.x on `PATH`, or `TAURI_DRIVER` pointing at it) proxying to `WebKitWebDriver`.
-- The harness sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` (a blank window without it, per the README) and `GDK_BACKEND=x11` when that variable is unset.
+- The harness sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` (a blank window without it, per `docs/DEVELOPMENT.md`) and `GDK_BACKEND=x11` when that variable is unset.
 - `DISPLAY` must already point at an X11 server.
 
 Ready means the window is usable, not merely that a port answers. Launch returns JSON with `"ready": true` only after the page shows empty panes, each with the button **Pick a channel**, and no chat. An empty app has no heading. The panes are rendered only after settings have loaded (`BootScreen` shows "Loading your chats…" before that). Launch then saves `launch-page.png` in the evidence directory. On Linux it also requires an on-screen window titled `ZooChattr` wider than 400px and saves `launch-window.png`. `settings.json` is not created yet; the shell may write `window.json` and a `webview/` cache. That is normal.
@@ -112,7 +112,7 @@ node .claude/skills/verify-zoochattr/scripts/verify.mjs side-effect
 - The window is a real one on the desktop, so a person's mouse that moves over it takes the pointer away from the page. If something that shows only while you point at it is gone, run `hover` again.
 - A toast lies over the top left of Settings for some seconds. If a click there times out, run it again.
 
-`browser resize` gives the page another size; without numbers it gets the window's own size back. Use it before a recipe, because the page can be smaller than the window: Windows' text size enlarges the page, and a smaller page has another layout. The recipes are written for 1180 × 760. It works on Windows and on the stand-in. On Linux the window keeps its size.
+`browser resize` gives the page another size; without numbers it gets the window's own size back. Use it before a recipe, because the page can be smaller than the window: Windows' text size enlarges the page, and a narrow page has fewer columns and folds some buttons away. The recipes are written for 1180 × 760. It works on Windows and on the stand-in. On Linux the window keeps its size.
 
 Stable handles used across the map:
 
@@ -123,22 +123,21 @@ Stable handles used across the map:
 | A row in the picker | test id `picker-row-<login>`. A new name gets the row `picker-add`; `picker-invalid` says that it can't be a channel |
 | A chat's name in its line | test id `grid-header-<login>`; in view 1 `single-header` |
 | ⋯ and − beside the name | test ids `pane-pick-0` and `pane-clear-0` (the panes count from 0); in view 1 `single-pick` and `single-clear` |
-| A channel's menu | test id `channel-menu`, after a right click on its name or on its row in the picker |
-| View 1 / 2 / 3 / 4 / 6 / 9 | test id `view-1` … `view-9`, or radio name `4 chats, 2 by 2`. In narrow chats only the current number shows: `browser hover` the radiogroup `View: how many chats` first |
+| A channel's menu | test id `channel-menu`, after a right click on its name or on its row in the picker. While the message box is open in that line, a click on the line's middle lands in the box and opens no menu: move to another chat first (`browser key --key Control+2`) |
+| View 1 / 2 / 3 / 4 / 6 / 9 | test id `view-1` … `view-9`, or radio name `4 chats`. In narrow chats only the current number shows: `browser hover` the radiogroup `View: how many chats` first |
 | Gear | test id `settings-gear`, button `Settings` |
 | Settings panel | test id `settings-panel`, dialog name `Settings` |
 | Settings section | button inside navigation `Settings sections` |
 | Settings search | label `Search settings`, test id `settings-search` |
 | Message box | label `Message #<channel>` |
 | Confirm send target | test id `channel-switch-unlock`, button `chat in #<channel>` |
-| Log in, beside the focused chat's name | test id `login-prompt`, button `Log in to chat` (`Log in` in narrow chats). In a small window it is the button `Log in with Twitch` |
+| Log in, beside the focused chat's name | test id `login-prompt`, button `Log in to chat` (`Log in` in narrow chats) |
 | Send | button `Send` (or `Squawk` / `Bloop` / `Trumpet` on animal themes) |
-| Connection | test id `connection-status` (`Connected · anonymous` or `Connected · <login>`) |
+| Connection, the dot on the gear | test id `connection-status` (`Connected · anonymous` or `Connected · <login>`) |
 | Emote menu | button `Emote menu`, test id `emote-picker-button` |
 | Quick switch | dialog `Switch channel`, test id `quick-switch-dialog`; the text box is test id `quick-switch` and label `Channel search` (Ctrl+K) |
 | Show the message box, views and gear again | test id `show-chrome`, button `Show UI` |
 | The window's own title bar and buttons, at the top edge | test ids `window-strip` and `window-buttons`: `browser hover --testid window-strip` brings them up |
-| The bar of a small window | test id `bottom-bar` |
 
 `side-effect` copies `settings.json` from the data directory into the evidence directory and prints `channels`. On the stand-in it copies `localStorage` instead and says so. It refuses to write the copy if the text looks like an access token.
 
