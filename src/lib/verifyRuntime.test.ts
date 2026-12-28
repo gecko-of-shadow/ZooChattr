@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-// The harness is plain JavaScript. This import is the cleanup guard itself.
+// The harness is plain JavaScript. These imports are the cleanup guards themselves.
 // @ts-expect-error no declaration file for the verification script
-import { isInsideRoot } from "../../.claude/skills/verify-zoochattr/scripts/verify.mjs";
+import { isHarness, isInsideRoot } from "../../.claude/skills/verify-zoochattr/scripts/verify.mjs";
 
 /** Enough of Node's path.resolve for absolute paths used in these cases. */
 function resolvePosix(value: string): string {
@@ -49,5 +49,26 @@ describe("verify cleanup path guard", () => {
     expect(isInsideRoot("C:\\Users\\tester\\AppData\\Local\\Temp\\zoochattr-verify-not", winRoot, win)).toBe(false);
     expect(isInsideRoot("C:\\Users\\tester\\Projects\\ZooChattr", winRoot, win)).toBe(false);
     expect(isInsideRoot(`${winRoot}\\..\\secrets`, winRoot, win)).toBe(false);
+  });
+});
+
+describe("verify cleanup process guard", () => {
+  const pointer = { runId: "20261028-101500-ab12", daemonPid: 4711 };
+  const runs = (commandLine: string) => (pid: number) => (pid === pointer.daemonPid ? commandLine : "");
+
+  it("knows the harness of its own run", () => {
+    expect(isHarness(pointer, runs(`node.exe C:\\repo\\verify.mjs daemon ${pointer.runId}`))).toBe(true);
+    expect(isHarness(pointer, runs(`node /repo/verify.mjs daemon ${pointer.runId} --visible `))).toBe(true);
+  });
+
+  it("refuses a program that got the id of an ended harness", () => {
+    expect(isHarness(pointer, runs("C:\\Programs\\ZooChattr\\ZooChattr.exe"))).toBe(false);
+    expect(isHarness(pointer, runs("node.exe C:\\repo\\verify.mjs daemon 20261028-101501-cd34"))).toBe(false);
+  });
+
+  it("refuses an ended process and a pointer without a run id", () => {
+    expect(isHarness(pointer, runs(""))).toBe(false);
+    expect(isHarness({ daemonPid: pointer.daemonPid }, runs("node verify.mjs daemon undefined"))).toBe(false);
+    expect(isHarness({ ...pointer, runId: "" }, runs("node verify.mjs daemon "))).toBe(false);
   });
 });

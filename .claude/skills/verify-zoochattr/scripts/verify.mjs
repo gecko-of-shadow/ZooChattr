@@ -33,6 +33,8 @@ const REPO = repoRoot();
 const POINTER_DIR = path.join(os.tmpdir(), "zoochattr-verify");
 const POINTER = path.join(POINTER_DIR, "current.json");
 const VERIFY_WINDOW_TITLE = "ZooChattr verify";
+/** Nobody sees a hidden window, so nobody would notice a forgotten one either. */
+const FORGOTTEN_AFTER_MS = 2 * 60 * 60 * 1000;
 
 /** True when `candidate` is a directory inside `root`, not the root itself and not a sibling prefix. */
 export function isInsideRoot(candidate, root, pathApi = path) {
@@ -62,7 +64,8 @@ function removeRuntime(dir) {
   if (!isInsideRoot(real, root)) {
     throw new Error(`Refusing to delete ${dir} (resolves to ${real}). It is not inside ${root}.`);
   }
-  fs.rmSync(real, { recursive: true, force: true });
+  // On Windows WebView2 holds its files for a moment after the window is gone.
+  fs.rmSync(real, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 
 function readPointer() {
@@ -117,9 +120,13 @@ function waitPort(port, timeoutMs) {
   });
 }
 
-async function httpOk(url, timeoutMs) {
+/** Waits for `url`. With `child`, gives up as soon as that process (which should start it) has ended. */
+async function httpOk(url, timeoutMs, child) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    if (child && child.exitCode !== null) {
+      throw new Error(`${url} never answered: the process that starts it ended with code ${child.exitCode}. From its log:\n${logReason(child.logPath)}`);
+    }
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
       if (res.status < 500) return res.status;
@@ -177,10 +184,32 @@ function parseFlags(argv) {
   return flags;
 }
 
-function descendants(pid) {
-  if (process.platform === "win32") return [];
-  const found = [];
+/** Windows: pid -> { pid, ppid, started, exe } for every process. */
+function windowsProcesses() {
+  const script =
+    "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.Ticks, $_.Name }";
+  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true });
+  const found = new Map();
+  for (const line of out.split(/\r?\n/)) {
+    const match = /^(\d+),(\d+),(\d*),(.+)$/.exec(line);
+    if (match) found.set(Number(match[1]), { pid: Number(match[1]), ppid: Number(match[2]), started: Number(match[3]), exe: match[4] });
+  }
+  return found;
+}
+
+/** pid -> the processes it started, for every process on this computer. */
+function processTree() {
   const childrenOf = new Map();
+  if (process.platform === "win32") {
+    const all = windowsProcesses();
+    for (const { pid, ppid, started } of all.values()) {
+      // Windows uses process ids again. A "child" that is older than its parent belongs to somebody else.
+      const parent = all.get(ppid);
+      if (!parent || pid === ppid || parent.started > started) continue;
+      childrenOf.set(ppid, [...(childrenOf.get(ppid) ?? []), pid]);
+    }
+    return childrenOf;
+  }
   for (const entry of fs.readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     let text = "";
@@ -197,6 +226,41 @@ function descendants(pid) {
     if (!childrenOf.has(ppid)) childrenOf.set(ppid, []);
     childrenOf.get(ppid).push(child);
   }
+  return childrenOf;
+}
+
+/** The command line of a process, or "" if it has ended or is not ours to read. */
+function commandLine(pid) {
+  if (!alive(pid)) return "";
+  try {
+    if (process.platform !== "win32") return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+    const script = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`;
+    return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true });
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * True when the process id in a pointer still belongs to the harness of that run. The id alone proves nothing: after a
+ * crash it stays in the pointer, and Windows soon gives it to another program, perhaps the owner's own ZooChattr.
+ */
+export function isHarness({ daemonPid, runId }, commandLineOf = commandLine) {
+  return Boolean(runId) && commandLineOf(daemonPid).includes(`daemon ${runId}`);
+}
+
+/** True when the harness of that run answers. Its port, too, can belong to another program by now. */
+async function answers({ daemonPort, runId }) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${daemonPort}/health`, { signal: AbortSignal.timeout(5000) });
+    return Boolean(runId) && (await res.json()).runId === runId;
+  } catch {
+    return false;
+  }
+}
+
+function descendants(pid, childrenOf = processTree()) {
+  const found = [];
   const stack = [...(childrenOf.get(pid) ?? [])];
   while (stack.length) {
     const current = stack.pop();
@@ -206,23 +270,54 @@ function descendants(pid) {
   return found;
 }
 
-function killPidTree(pid) {
-  if (!pid || !alive(pid)) return;
-  const kids = descendants(pid);
-  for (const child of kids.reverse()) {
+function running(child) {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+/** name -> process id of everything this daemon started. `null` once it has ended, because the id can be another program's then. */
+function childPids(rt) {
+  return Object.fromEntries(Object.entries(rt.children).map(([name, child]) => [name, running(child) ? child.pid : null]));
+}
+
+function signal(pids, name) {
+  for (const pid of pids) {
     try {
-      process.kill(child, "SIGTERM");
+      process.kill(pid, name);
     } catch {
       // already gone
     }
   }
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    // already gone
+}
+
+/** Ends a program that this daemon started. On Windows its own children end with it: hidden-desktop.ps1 sees to that. */
+function endChild(child) {
+  if (!child || !running(child)) return;
+  if (process.platform !== "win32") signal(descendants(child.pid).reverse(), "SIGTERM");
+  child.kill();
+}
+
+/** Ends a harness that does not react, with everything it started. On Windows one signal is enough, and the rest ends by itself. */
+async function endHarness(pid) {
+  const windows = process.platform === "win32";
+  const pids = windows ? [pid] : [...descendants(pid).reverse(), pid];
+  for (const name of windows ? ["SIGKILL"] : ["SIGTERM", "SIGKILL"]) {
+    signal(pids.filter(alive), name);
+    for (let i = 0; i < 20 && pids.some(alive); i++) await new Promise((r) => setTimeout(r, 200));
   }
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+}
+
+/**
+ * A login on the mock outlives the data folder: Windows keeps it in Credential Manager, and the next launch would not
+ * start logged out. These names belong to verify runs only (src-tauri/src/verify.rs).
+ */
+function forgetVerifyLogin() {
+  if (process.platform !== "win32") return;
+  for (const account of ["twitch-session", "history-token", "tts-google-key"]) {
+    try {
+      execFileSync("cmdkey", [`/delete:${account}.ZooChattr-verify`], { stdio: "ignore", windowsHide: true });
+    } catch {
+      // nothing saved
+    }
   }
 }
 
@@ -231,6 +326,24 @@ function logLine(rt, line) {
   fs.mkdirSync(rt.evidenceDir, { recursive: true });
   fs.appendFileSync(path.join(rt.evidenceDir, "launch.txt"), text);
   fs.appendFileSync(path.join(rt.runtimeDir, "harness.log"), text);
+}
+
+/** The first error in a log, or else its last lines. Without colors and progress bars, and long lines are cut. */
+function logReason(file) {
+  const text = fs.readFileSync(file, "utf8").replace(/\x1b\[[\d;]*[A-Za-z]/g, "");
+  const lines = text.split(/[\r\n]+/).map((line) => line.replace(/^\s*Building \[.*?\] \d+\/\d+: \S*\s*/, "").trim()).filter(Boolean);
+  const first = lines.findIndex((line) => /^(error|thread .* panicked)/i.test(line));
+  return (first < 0 ? lines.slice(-12) : lines.slice(first, first + 12)).map((line) => `  ${line.slice(0, 300)}`).join("\n");
+}
+
+/**
+ * Windows: puts `command` on a desktop that is never shown, so that no window of a run comes up on the owner's screen.
+ * `Default` is the desktop that the owner sees. Everything it starts ends with this daemon, even if the daemon crashes.
+ */
+function onDesktop(rt, command) {
+  const script = path.join(SCRIPT_DIR, "hidden-desktop.ps1");
+  const desktop = rt.onScreen ? "Default" : `zoochattr-verify-${rt.runId}`;
+  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, desktop, String(process.pid), ...command];
 }
 
 function spawnLogged(rt, name, cmd, args, env) {
@@ -242,10 +355,13 @@ function spawnLogged(rt, name, cmd, args, env) {
     env,
     stdio: ["ignore", fd, fd],
     detached: false,
+    // The daemon has no console, so without this each of these opens one on the desktop.
+    windowsHide: true,
   });
+  child.logPath = logPath;
   child.on("error", (err) => logLine(rt, `${name} failed to start: ${err.message}`));
   logLine(rt, `started ${name} pid ${child.pid}: ${cmd} ${args.join(" ")}`);
-  rt.pids[name] = child.pid;
+  rt.children[name] = child;
   return child;
 }
 
@@ -269,8 +385,7 @@ function surface() {
   return raw;
 }
 
-async function runDaemon() {
-  const runId = nowId();
+async function runDaemon(runId, visible) {
   const runtimeDir = path.join(POINTER_DIR, runId);
   const evidenceDir = path.join(REPO, "verification-evidence", runId);
   const dataDir = path.join(runtimeDir, "data");
@@ -281,8 +396,9 @@ async function runDaemon() {
     runtimeDir,
     evidenceDir,
     dataDir,
-    pids: {},
+    children: {},
     surface: surface(),
+    onScreen: surface() === "desktop" && (visible || process.platform !== "win32"),
     drive: null,
     ready: false,
     error: null,
@@ -300,6 +416,7 @@ async function runDaemon() {
     dataDir,
     daemonPid: process.pid,
     surface: rt.surface,
+    onScreen: rt.onScreen,
     version: version(),
     ready: false,
   };
@@ -307,7 +424,9 @@ async function runDaemon() {
   fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
   fs.writeFileSync(path.join(evidenceDir, "run.json"), JSON.stringify({ ...pointer, startedAt: new Date().toISOString() }, null, 2));
 
+  let lastUsed;
   const server = http.createServer(async (req, res) => {
+    lastUsed = Date.now();
     try {
       if (req.method === "GET" && req.url === "/health") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -341,6 +460,13 @@ async function runDaemon() {
   fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
   logLine(rt, `daemon listening on 127.0.0.1:${pointer.daemonPort}`);
 
+  const endRun = async (exitCode) => {
+    await shutdown(rt);
+    const { deleteError } = forgetRun(pointer);
+    if (deleteError) logLine(rt, `the data of this run is still there: ${deleteError}`);
+    process.exit(exitCode);
+  };
+
   try {
     await boot(rt);
     rt.ready = true;
@@ -349,16 +475,24 @@ async function runDaemon() {
     pointer.surface = rt.surface;
     fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
     fs.writeFileSync(path.join(evidenceDir, "run.json"), JSON.stringify({ ...pointer, readyAt: new Date().toISOString() }, null, 2));
-    logLine(rt, `ready surface=${rt.surface} drive=${rt.drive}`);
+    logLine(rt, `ready surface=${rt.surface} drive=${rt.drive} onScreen=${rt.onScreen}`);
   } catch (err) {
     rt.error = String(err?.stack || err);
     logLine(rt, `launch failed: ${rt.error}`);
     fs.writeFileSync(path.join(evidenceDir, "launch-error.txt"), rt.error);
-    pointer.error = rt.error;
-    fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
-    await shutdown(rt);
-    process.exit(1);
+    // The run directory is deleted now, and the reason is often in these logs.
+    const logs = path.join(runtimeDir, "logs");
+    if (fs.existsSync(logs)) fs.cpSync(logs, path.join(evidenceDir, "logs"), { recursive: true });
+    await endRun(1);
   }
+
+  if (rt.onScreen) return;
+  lastUsed = Date.now();
+  setInterval(async () => {
+    if (Date.now() - lastUsed < FORGOTTEN_AFTER_MS) return;
+    logLine(rt, "no command for two hours: ending this hidden run");
+    await endRun(0);
+  }, 60_000);
 }
 
 function childEnv(rt) {
@@ -392,11 +526,8 @@ function childEnv(rt) {
     env.TAURI_WEBVIEW_AUTOMATION = "true";
   }
   if (process.platform === "win32") {
-    const port = 9222;
-    const extra = `--remote-debugging-port=${port}`;
-    const existing = env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS || "";
-    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = existing.includes("remote-debugging-port") ? existing : `${existing} ${extra}`.trim();
-    rt.cdpPort = port;
+    rt.cdpPort = 9222;
+    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${rt.cdpPort} --mute-audio`;
   }
   return env;
 }
@@ -411,6 +542,7 @@ async function boot(rt) {
   if (!useBrowser && process.platform === "win32") ports.push(9222);
   await ensurePorts(ports);
 
+  if (!useBrowser) forgetVerifyLogin();
   const env = childEnv(rt);
   spawnLogged(rt, "mock", process.execPath, [path.join(REPO, "scripts", "mock-twitch.mjs")], env);
   await waitPort(17423, 20_000);
@@ -423,10 +555,14 @@ async function boot(rt) {
     await startStandInBrowser(rt);
   } else if (process.platform === "win32") {
     rt.drive = "webview-cdp";
-    const npm = "npm.cmd";
-    spawnLogged(rt, "tauri", npm, ["run", "tauri:mock"], env);
-    await httpOk(rt.url, 180_000);
-    await httpOk(`http://127.0.0.1:${rt.cdpPort}/json/version`, 180_000);
+    // What `npm run tauri:mock` runs. Node refuses to start npm.cmd itself without a shell.
+    const cli = path.join(REPO, "node_modules", "@tauri-apps", "cli", "tauri.js");
+    // --no-watch: otherwise the CLI waits for an edit after a failed build, and rebuilds the app under a running check.
+    const dev = [process.execPath, cli, "dev", "--no-watch", "--config", path.join("src-tauri", "tauri.mock.conf.json")];
+    const tauri = spawnLogged(rt, "tauri", "powershell.exe", onDesktop(rt, dev), env);
+    await httpOk(rt.url, 60_000, tauri);
+    // The window opens after the shell is compiled. The first time that takes minutes.
+    await httpOk(`http://127.0.0.1:${rt.cdpPort}/json/version`, 600_000, tauri);
     await startCdp(rt);
   } else {
     rt.drive = "tauri-driver";
@@ -452,7 +588,7 @@ async function boot(rt) {
     if (sessionError) throw sessionError;
   }
 
-  await waitForHeading(rt, "Nothing in the zoo yet", 90_000);
+  await waitForEmptyPanes(rt, 90_000);
   if (process.platform === "linux" && rt.surface === "desktop") {
     const shot = path.join(rt.evidenceDir, "launch-window.png");
     const found = grabZooWindow(shot);
@@ -485,19 +621,50 @@ async function ensureDebugBinary(rt, env) {
     return;
   }
   logLine(rt, "debug shell missing; compiling with npm run tauri:mock");
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const child = spawnLogged(rt, "compile", npm, ["run", "tauri:mock"], env);
+  const child = spawnLogged(rt, "compile", "npm", ["run", "tauri:mock"], env);
   const start = Date.now();
   while (!fs.existsSync(bin)) {
     if (Date.now() - start > 600_000) throw new Error("tauri:mock did not produce src-tauri/target/debug/zoochattr within 10 minutes");
-    if (!alive(child.pid)) throw new Error("tauri:mock exited before the debug shell existed. See logs/compile.log in the run directory.");
+    if (!running(child)) throw new Error("tauri:mock exited before the debug shell existed. See logs/compile.log in the run directory.");
     await new Promise((r) => setTimeout(r, 1000));
   }
   logLine(rt, "debug shell compiled; stopping the compile launch so tauri-driver can start it");
-  killPidTree(child.pid);
-  delete rt.pids.compile;
+  endChild(child);
+  delete rt.children.compile;
   await new Promise((r) => setTimeout(r, 1000));
   if (!(await portFree(17420))) throw new Error("port 17420 still taken after stopping the compile launch");
+}
+
+/**
+ * Two things must not leave a run: pages the app opens (the login page, "Open on twitch.tv") would pop up in the owner's
+ * browser, and the public missed-chat service would fill in real people's chat when a real channel has a made-up name.
+ * The page gets an ordinary answer to both.
+ */
+async function keepInside(rt) {
+  const opener = "http://ipc.localhost/plugin";
+  const session = await rt.page.context().newCDPSession(rt.page);
+  const headers = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Expose-Headers": "*",
+    "Content-Type": "application/json",
+    "Tauri-Response": "ok",
+  };
+  session.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const link = request.url.startsWith(opener);
+    if (link && request.method === "POST") logLine(rt, `link not opened: ${request.postData}`);
+    session
+      .send("Fetch.fulfillRequest", {
+        requestId,
+        responseCode: 200,
+        responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
+        body: Buffer.from(link ? "null" : '{"messages":[],"error":null,"error_code":null}').toString("base64"),
+      })
+      .catch(() => {});
+  });
+  await session.send("Fetch.enable", {
+    patterns: [{ urlPattern: `${opener}*opener*` }, { urlPattern: "https://recent-messages.robotty.de/*" }],
+  });
 }
 
 async function startStandInBrowser(rt) {
@@ -509,9 +676,10 @@ async function startStandInBrowser(rt) {
     executablePath,
     headless: true,
     viewport: { width: 1280, height: 800 },
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--mute-audio"],
   });
   rt.page = rt.browser.pages()[0] || (await rt.browser.newPage());
+  await keepInside(rt);
   await rt.page.goto(rt.url, { waitUntil: "domcontentloaded" });
   logLine(rt, "STAND-IN: Chrome loaded the Vite page. This is not the Tauri webview and does not write settings.json.");
 }
@@ -519,9 +687,16 @@ async function startStandInBrowser(rt) {
 async function startCdp(rt) {
   const { chromium } = await import("playwright-core");
   rt.browser = await chromium.connectOverCDP(`http://127.0.0.1:${rt.cdpPort}`);
-  const pages = rt.browser.contexts().flatMap((context) => context.pages());
-  rt.page = pages.find((page) => page.url().includes("17420")) || pages[0];
-  if (!rt.page) throw new Error("WebView2 remote debugging is up but no page is attached");
+  const start = Date.now();
+  while (!rt.page) {
+    // Debugging answers a moment before the window has loaded its page.
+    rt.page = rt.browser.contexts().flatMap((context) => context.pages()).find((page) => page.url().startsWith(rt.url));
+    if (rt.page) break;
+    if (Date.now() - start > 30_000) throw new Error(`WebView2 remote debugging is up but no page shows ${rt.url}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  await keepInside(rt);
+  rt.downloads = await rt.browser.newBrowserCDPSession();
   logLine(rt, `attached to WebView2 page ${rt.page.url()}`);
 }
 
@@ -601,23 +776,34 @@ async function evalInPage(rt, expression, args = []) {
   return result.value;
 }
 
-async function waitForHeading(rt, name, timeoutMs) {
+/** Which panes are empty (their button "Pick a channel" shows) and which chats are open. */
+async function readPanes(rt) {
+  return evalInPage(rt, () => {
+    const shown = (el) => el.getBoundingClientRect().width > 0;
+    const all = (selector) => [...document.querySelectorAll(selector)].filter(shown);
+    return {
+      empty: all('[data-testid^="pane-empty-"]').length,
+      chats: all("[data-grid-channel], [data-single-header]").map((el) => el.getAttribute("data-grid-channel") || el.getAttribute("data-single-header")),
+    };
+  });
+}
+
+/** An empty app has no heading. It shows only panes to pick a channel for, and only once the settings are loaded. */
+async function waitForEmptyPanes(rt, timeoutMs) {
   const start = Date.now();
   let last = "";
   while (Date.now() - start < timeoutMs) {
     try {
-      last = await evalInPage(rt, function findHeading(expected) {
-        const heading = [...document.querySelectorAll("h1")].map((el) => el.textContent.trim()).find(Boolean) || "";
-        const boot = document.body?.innerText?.slice(0, 200) || "";
-        return heading || boot;
-      }, name);
-      if (String(last).includes(name)) return;
+      const panes = await readPanes(rt);
+      if (panes.chats.length) throw new Error(`chats are open: ${panes.chats.join(", ")}`);
+      if (panes.empty) return;
+      last = (await pageText(rt)).slice(0, 200);
     } catch (err) {
       last = String(err.message || err);
     }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error(`UI not usable yet. Waited ${timeoutMs}ms for heading "${name}". Last seen: ${String(last).slice(0, 400)}`);
+  throw new Error(`UI not usable yet. Waited ${timeoutMs}ms for empty panes ("Pick a channel"). Last seen: ${last.slice(0, 400)}`);
 }
 
 function xWindowId() {
@@ -737,7 +923,8 @@ const FIND_SCRIPT = `function(spec) {
     const box = el.getBoundingClientRect();
     return box.width > 0 && box.height > 0;
   });
-  const chosen = visible.length ? visible : matches;
+  let chosen = visible.length ? visible : matches;
+  if (spec.nth) chosen = [chosen.at(spec.nth > 0 ? spec.nth - 1 : spec.nth)].filter(Boolean);
   if (chosen.length !== 1) return { count: chosen.length };
   chosen[0].setAttribute("data-verify-target", "1");
   return { count: 1, name: accName(chosen[0]), role: implicitRole(chosen[0]) };
@@ -780,6 +967,11 @@ function playwrightLocator(page, spec) {
 async function locatePlaywright(rt, spec) {
   const locator = playwrightLocator(rt.page, spec);
   const count = await locator.count();
+  if (spec.nth) {
+    const index = spec.nth > 0 ? spec.nth - 1 : count + spec.nth;
+    if (index < 0 || index >= count) throw new Error(`no match ${spec.nth} for ${JSON.stringify(spec)}, found ${count}`);
+    return { locator: locator.nth(index) };
+  }
   if (count !== 1) throw new Error(`expected 1 match for ${JSON.stringify(spec)}, found ${count}`);
   return { locator };
 }
@@ -794,15 +986,36 @@ function specFrom(body) {
     id: body.id,
     attr: body.attr,
     text: body.text,
+    nth: body.nth ? Number(body.nth) : undefined,
   };
+}
+
+/** Moves the pointer there first, as a person does: a line's Reply arrow takes clicks only while the pointer is on its line. */
+async function pointAt(locator, timeout) {
+  await locator.waitFor({ state: "visible", timeout });
+  await locator.hover({ force: true, timeout });
+}
+
+/**
+ * "Back up" saves its file without asking, by default in the owner's Downloads folder. Said before each click, because
+ * any other script that attaches to the debugging port changes it back.
+ */
+async function keepDownloads(rt) {
+  if (!rt.downloads) return;
+  const downloadPath = path.join(rt.evidenceDir, "downloads");
+  fs.mkdirSync(downloadPath, { recursive: true });
+  await rt.downloads.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath });
 }
 
 async function doClick(rt, body) {
   const spec = specFrom(body);
   const button = body.button === "right" ? "right" : "left";
   if (rt.page) {
+    await keepDownloads(rt);
     const { locator } = await locatePlaywright(rt, spec);
-    await locator.click({ button, timeout: Number(body.timeout || 10_000) });
+    const timeout = Number(body.timeout || 10_000);
+    await pointAt(locator, timeout);
+    await locator.click({ button, timeout });
     return { ok: true };
   }
   const { elementId } = await locateWebdriver(rt, spec);
@@ -832,7 +1045,10 @@ async function doHover(rt, body) {
   const spec = specFrom(body);
   if (rt.page) {
     const { locator } = await locatePlaywright(rt, spec);
-    await locator.hover({ timeout: Number(body.timeout || 10_000) });
+    const timeout = Number(body.timeout || 10_000);
+    await pointAt(locator, timeout);
+    // Without force this time: it has to fail when something else lies over the target.
+    await locator.hover({ timeout });
     return { ok: true };
   }
   const { elementId } = await locateWebdriver(rt, spec);
@@ -926,6 +1142,20 @@ async function doKey(rt, body) {
   return { ok: true };
 }
 
+/** Gives the page another size. Without a size it gets the window's own size back. */
+async function doResize(rt, body) {
+  if (!rt.page) throw new Error("browser resize works on Windows and on the browser stand-in only");
+  // One session for both: a size can only be taken back by the session that set it.
+  rt.sizeSession ??= await rt.page.context().newCDPSession(rt.page);
+  if (body.width && body.height) {
+    await rt.sizeSession.send("Emulation.setDeviceMetricsOverride", { width: Number(body.width), height: Number(body.height), deviceScaleFactor: 1, mobile: false });
+  } else {
+    await rt.sizeSession.send("Emulation.clearDeviceMetricsOverride");
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  return { ok: true, ...(await evalInPage(rt, () => ({ width: innerWidth, height: innerHeight }))) };
+}
+
 async function doWait(rt, body) {
   const timeout = Number(body.timeout || 15_000);
   const start = Date.now();
@@ -936,9 +1166,6 @@ async function doWait(rt, body) {
         const hay = await pageText(rt);
         last = hay.slice(0, 180);
         if (hay.includes(body.text)) return { ok: true };
-      } else if (body.role === "heading" && body.name) {
-        await waitForHeading(rt, body.name, 800);
-        return { ok: true };
       } else {
         if (rt.page) await locatePlaywright(rt, specFrom(body));
         else await locateWebdriver(rt, specFrom(body));
@@ -973,6 +1200,8 @@ function evidencePath(rt, out) {
 
 async function doScreenshot(rt, body) {
   const out = evidencePath(rt, body.out);
+  // Buttons that come up under the pointer wait a moment on purpose (src/index.css). The picture has to show them.
+  await new Promise((r) => setTimeout(r, 300));
   await capturePage(rt, out);
   const extra = {};
   if (process.platform === "linux" && rt.surface === "desktop") {
@@ -1028,14 +1257,12 @@ async function doSideEffect(rt) {
     assertNoSecrets(raw);
     const out = path.join(rt.evidenceDir, "local-storage-settings.json");
     fs.writeFileSync(out, raw);
-    const parsed = JSON.parse(raw);
     return {
       ok: true,
       store: "localStorage",
       note: "Stand-in only. The desktop app writes settings.json in ZOOCHATTR_DATA_DIR instead.",
       path: out,
-      channels: parsed.channels,
-      skin: parsed.skin,
+      settings: JSON.parse(raw),
     };
   }
   const file = settingsFile(rt);
@@ -1046,16 +1273,16 @@ async function doSideEffect(rt) {
   assertNoSecrets(raw);
   const out = path.join(rt.evidenceDir, "settings.json");
   fs.writeFileSync(out, raw);
-  const parsed = JSON.parse(raw);
   const chatDir = path.join(rt.dataDir, "chat");
   const chatFiles = fs.existsSync(chatDir) ? fs.readdirSync(chatDir) : [];
-  return { ok: true, store: "settings.json", path: out, dataDir: rt.dataDir, channels: parsed.channels, skin: parsed.skin, readOnly: parsed.readOnly, chatFiles };
+  return { ok: true, store: "settings.json", path: out, dataDir: rt.dataDir, chatFiles, settings: JSON.parse(raw) };
 }
 
 async function doDoctor(rt) {
   const problems = [];
-  for (const [name, pid] of Object.entries(rt.pids)) {
-    if (!alive(pid)) problems.push(`${name} pid ${pid} is not running`);
+  const pids = childPids(rt);
+  for (const [name, pid] of Object.entries(pids)) {
+    if (!pid) problems.push(`${name} has ended`);
   }
   let mockUp = false;
   try {
@@ -1071,11 +1298,9 @@ async function doDoctor(rt) {
   } catch (err) {
     problems.push(`dev server ${rt.url} did not answer: ${err.message}`);
   }
-  let heading = "";
+  let panes = null;
   try {
-    heading = String(await pageText(rt)).includes("Nothing in the zoo yet")
-      ? "Nothing in the zoo yet"
-      : (await pageText(rt)).split("\n").slice(0, 4).join(" | ").slice(0, 240);
+    panes = await readPanes(rt);
   } catch (err) {
     problems.push(`could not read the page: ${err.message}`);
   }
@@ -1108,17 +1333,18 @@ async function doDoctor(rt) {
     ok: problems.length === 0 && rt.ready,
     worthDriving: problems.length === 0 && rt.ready,
     surface: rt.surface,
+    onScreen: rt.onScreen,
     drive: rt.drive,
     platform: process.platform,
     version: version(),
     dataDir: rt.dataDir,
     url: rt.url,
-    heading,
+    panes,
     settingsJson: settings,
     mockUp,
     viteStatus,
     window: windowInfo,
-    pids: rt.pids,
+    pids,
     otherZoo,
     touchedOtherZoo: false,
     verifyGuard: guard,
@@ -1147,11 +1373,11 @@ async function shutdown(rt) {
     }
   }
   for (const name of ["tauri", "tauri-driver", "vite", "compile", "mock"]) {
-    killPidTree(rt.pids[name]);
+    endChild(rt.children[name]);
   }
-  killPidTree(process.pid === rt.daemonPid ? null : rt.daemonPid);
   // Give WebKit a moment to drop the window before the caller removes the runtime dir.
   await new Promise((r) => setTimeout(r, 400));
+  if (rt.surface === "desktop") forgetVerifyLogin();
 }
 
 async function handle(rt, body) {
@@ -1171,6 +1397,8 @@ async function handle(rt, body) {
       return doPress(rt, body);
     case "key":
       return doKey(rt, body);
+    case "resize":
+      return doResize(rt, body);
     case "wait":
       return doWait(rt, body);
     case "screenshot":
@@ -1187,58 +1415,77 @@ async function handle(rt, body) {
   }
 }
 
-async function callDaemon(cmd, extra = {}) {
+async function callDaemon(cmd, extra = {}, timeoutMs = 120_000) {
   const pointer = readPointer();
-  if (!pointer?.daemonPort || !alive(pointer.daemonPid)) {
+  if (!pointer || !(await answers(pointer))) {
     throw new Error("No live verification instance. Run launch first.");
   }
   const res = await fetch(`http://127.0.0.1:${pointer.daemonPort}/cmd`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ cmd, ...extra }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const json = await res.json();
-  if (!res.ok || json.ok === false) {
-    throw new Error(json.error || `command ${cmd} failed`);
-  }
+  // Not `json.ok`: a doctor report with problems is an answer, and its list has to be printed.
+  if (json.error) throw new Error(json.error);
   return json;
 }
 
-async function launch() {
+async function launch(visible) {
   const existing = readPointer();
-  if (existing && alive(existing.daemonPid)) {
+  if (existing && ((await answers(existing)) || isHarness(existing))) {
     throw new Error(`A verification instance is already running (pid ${existing.daemonPid}, evidence ${existing.evidenceDir}). Run cleanup before launching another.`);
   }
   if (existing?.runtimeDir && fs.existsSync(existing.runtimeDir)) {
     removeRuntime(existing.runtimeDir);
   }
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon"], {
+  const runId = nowId();
+  // The run id in the command line is how `isHarness` knows this process again.
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "daemon", runId, ...(visible ? ["--visible"] : [])], {
     cwd: REPO,
     env: process.env,
     detached: true,
     stdio: "ignore",
+    windowsHide: true,
   });
   child.unref();
   const start = Date.now();
-  while (Date.now() - start < 360_000) {
+  while (Date.now() - start < 720_000) {
     await new Promise((r) => setTimeout(r, 500));
     const pointer = readPointer();
-    if (!pointer || pointer.daemonPid !== child.pid) continue;
-    if (pointer.ready) {
+    if (pointer?.runId === runId && pointer.ready) {
       process.stdout.write(`${JSON.stringify({ ok: true, ...pointer }, null, 2)}\n`);
       return;
     }
-    if (pointer.error) {
-      throw new Error(pointer.error);
-    }
-    if (!alive(child.pid)) {
-      const errorFile = path.join(pointer.evidenceDir || "", "launch-error.txt");
-      const detail = fs.existsSync(errorFile) ? fs.readFileSync(errorFile, "utf8") : "daemon exited";
-      throw new Error(detail);
+    if (!running(child)) {
+      const errorFile = path.join(REPO, "verification-evidence", runId, "launch-error.txt");
+      throw new Error(fs.existsSync(errorFile) ? fs.readFileSync(errorFile, "utf8").replace(/^Error: /, "") : `the harness ended with code ${child.exitCode}`);
     }
   }
-  throw new Error("launch timed out after 240s. See verification-evidence for launch.txt.");
+  throw new Error("launch timed out after 12 minutes. See verification-evidence for launch.txt.");
+}
+
+/**
+ * Deletes what a run left in the temp folder: its data and the pointer to it. While another program holds the data, the
+ * pointer stays, so that the next cleanup or launch tries again.
+ */
+function forgetRun({ runId, runtimeDir }) {
+  let removedRuntime = null;
+  let deleteError = null;
+  if (runtimeDir && fs.existsSync(runtimeDir)) {
+    try {
+      removeRuntime(runtimeDir);
+      removedRuntime = runtimeDir;
+    } catch (err) {
+      deleteError = String(err.message || err);
+      // Only errors of the file system have a code. What removeRuntime refuses, it refuses the next time too.
+      if (err.code) return { removedRuntime, deleteError };
+    }
+  }
+  if (readPointer()?.runId === runId) fs.rmSync(POINTER, { force: true });
+  if (fs.existsSync(POINTER_DIR) && fs.readdirSync(POINTER_DIR).length === 0) fs.rmdirSync(POINTER_DIR);
+  return { removedRuntime, deleteError };
 }
 
 async function cleanup() {
@@ -1247,50 +1494,19 @@ async function cleanup() {
     process.stdout.write("nothing to clean up\n");
     return;
   }
-  if (alive(pointer.daemonPid) && pointer.daemonPort) {
-    try {
-      await fetch(`http://127.0.0.1:${pointer.daemonPort}/cmd`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cmd: "shutdown" }),
-        signal: AbortSignal.timeout(20_000),
-      });
-    } catch {
-      killPidTree(pointer.daemonPid);
+  try {
+    await callDaemon("shutdown", {}, 20_000);
+    const start = Date.now();
+    while (alive(pointer.daemonPid) && Date.now() - start < 8000) {
+      await new Promise((r) => setTimeout(r, 200));
     }
-  } else if (pointer.daemonPid) {
-    killPidTree(pointer.daemonPid);
+  } catch {
+    // It has ended, or it hangs.
   }
-  const start = Date.now();
-  while (pointer.daemonPid && alive(pointer.daemonPid) && Date.now() - start < 8000) {
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  if (pointer.daemonPid && alive(pointer.daemonPid)) {
-    try {
-      process.kill(pointer.daemonPid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-    for (const child of descendants(pointer.daemonPid)) {
-      try {
-        process.kill(child, "SIGKILL");
-      } catch {
-        // already gone
-      }
-    }
-  }
-  let removedRuntime = null;
-  let deleteError = null;
-  if (pointer.runtimeDir && fs.existsSync(pointer.runtimeDir)) {
-    try {
-      removeRuntime(pointer.runtimeDir);
-      removedRuntime = pointer.runtimeDir;
-    } catch (err) {
-      deleteError = String(err.message || err);
-    }
-  }
-  if (fs.existsSync(POINTER)) fs.rmSync(POINTER);
-  if (fs.existsSync(POINTER_DIR) && fs.readdirSync(POINTER_DIR).length === 0) fs.rmdirSync(POINTER_DIR);
+  if (isHarness(pointer)) await endHarness(pointer.daemonPid);
+  const { removedRuntime, deleteError } = forgetRun(pointer);
+  // `shutdown` does this too, but a harness that crashed or hung never got there.
+  if (pointer.surface === "desktop") forgetVerifyLogin();
   const evidence = pointer.evidenceDir;
   process.stdout.write(`${JSON.stringify({ ok: deleteError == null, removedRuntime, deleteError, evidenceKept: evidence, evidenceStillThere: evidence ? fs.existsSync(evidence) : false }, null, 2)}\n`);
   if (deleteError) process.exitCode = 1;
@@ -1306,6 +1522,9 @@ function flagsToBody(flags) {
     id: flags.id,
     attr: flags.attr,
     text: flags.text,
+    nth: flags.nth,
+    width: flags.width,
+    height: flags.height,
     value: flags.value,
     key: flags.key,
     button: flags.button,
@@ -1318,11 +1537,11 @@ async function main() {
   const [command, sub, ...rest] = process.argv.slice(2);
   try {
     if (command === "daemon") {
-      await runDaemon();
+      await runDaemon(sub, rest.includes("--visible"));
       return;
     }
     if (command === "launch") {
-      await launch();
+      await launch(sub === "--visible");
       return;
     }
     if (command === "doctor") {
@@ -1353,7 +1572,7 @@ async function main() {
       return;
     }
     process.stderr.write(
-      "Usage: verify.mjs launch | doctor | cleanup | side-effect | browser click|hover|fill|press|key|wait|screenshot|snapshot [flags]\n",
+      "Usage: verify.mjs launch [--visible] | doctor | cleanup | side-effect | browser click|hover|fill|press|key|resize|wait|screenshot|snapshot [flags]\n",
     );
     process.exitCode = 2;
   } catch (err) {
@@ -1379,31 +1598,21 @@ function assertVerifyGuard(text) {
 }
 
 function ourPidSet(rt) {
+  const tree = processTree();
   const ids = new Set();
-  const add = (pid) => {
-    if (!pid || ids.has(pid)) return;
+  for (const pid of [rt.daemonPid, ...Object.values(childPids(rt))]) {
+    if (!pid) continue;
     ids.add(pid);
-    for (const child of descendants(pid)) ids.add(child);
-  };
-  add(rt.daemonPid);
-  for (const pid of Object.values(rt.pids ?? {})) add(pid);
+    for (const child of descendants(pid, tree)) ids.add(child);
+  }
   return ids;
 }
 
 function zooProcesses() {
   if (process.platform === "win32") {
-    try {
-      const out = execFileSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8" });
-      const found = [];
-      for (const line of out.split(/\r?\n/)) {
-        const match = /^"([^"]+)","(\d+)"/.exec(line);
-        if (!match) continue;
-        if (match[1].toLowerCase() === "zoochattr.exe") found.push({ pid: Number(match[2]), exe: match[1] });
-      }
-      return found;
-    } catch {
-      return [];
-    }
+    return [...windowsProcesses().values()]
+      .filter(({ exe }) => exe.toLowerCase() === "zoochattr.exe")
+      .map(({ pid, exe }) => ({ pid, exe }));
   }
   if (!fs.existsSync("/proc")) return [];
   const found = [];

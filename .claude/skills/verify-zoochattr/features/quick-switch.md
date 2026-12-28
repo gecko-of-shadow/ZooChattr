@@ -1,13 +1,13 @@
 # Quick switch
 
-Ctrl+K opens a small dialog to jump to a channel or add one. Type to filter channels already in the app. Enter opens the highlighted channel alone. Alt+Enter puts it in a grid pane. If nothing matches, the typed name can be added.
+Ctrl+K opens a small dialog to jump to a channel. Type to filter the channels you have added. Enter opens the highlighted channel alone. Alt+Enter puts it in a grid pane. It does not add new channels; the channel picker does.
 
 ## Sub-features
 
 - `switch-open` opens and closes the dialog.
 - `switch-filter` narrows the list to channels you already joined.
-- `switch-add` adds a new name from the same box.
-- `switch-grid` uses Alt+Enter to pin into the grid.
+- `switch-grid` uses Alt+Enter to put a channel in a grid pane.
+- `switch-miss` says where to add a channel when nothing matches.
 
 ## How to get to it (user POV)
 
@@ -19,17 +19,18 @@ Ctrl+K opens a small dialog to jump to a channel or add one. Type to filter chan
 
 Preconditions:
 
-- Desktop doctor and `geckotown` joined.
+- Desktop doctor and both channels joined ([add-channel.md](./add-channel.md)).
 - The dialog's test id is `quick-switch-dialog`. The input's test id is `quick-switch` and its label is "Channel search".
 
-- **Open.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Control+k`. Wait for `--role dialog --name "Switch channel"`. Screenshot `--out switch/open.png`.
-- **Filter.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Channel search" --value gecko`. The list shows `geckotown`.
-- **Open alone.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Channel search" --key Enter`. The dialog closes and view 1 shows `#geckotown` (`data-testid=single-header`).
-- **Add.** Press Ctrl+K again. Fill `lizardlounge`. If it is not already joined, the row "Add #lizardlounge" (`data-testid=quick-switch-add`) is shown. Activate it with Enter. `side-effect` lists both channels.
-- **Close without a change.** Press Ctrl+K, then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Escape`. The dialog is gone and `channels` is unchanged.
+- **Open.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Control+k`. Wait for `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --role dialog --name "Switch channel"`. Screenshot `--out switch/open.png`.
+- **Filter.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Channel search" --value gecko`. The list "Open channels" shows only `geckotown`.
+- **Open alone.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Channel search" --key Enter`. The dialog closes and view 1 shows `#geckotown`: `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --attr data-single-header=geckotown`. Return to the grid with `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Escape`.
+- **Put it in a pane.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser hover --testid grid-header-lizardlounge`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Control+k`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Channel search" --value gecko` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Channel search" --key Alt+Enter`. The chat goes to the pane under the pointer, and the two chats change places. `side-effect` shows `lizardlounge` first in `gridChannels`.
+- **No match.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Control+k`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Channel search" --value skinkstation` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "No open channel matches."`. The text names the ⋯ button as the way to add one. Enter does nothing.
+- **Close without a change.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Escape`. The dialog is gone and `channels` is unchanged.
 
 ## Gotchas
 
 - Ctrl+K in a normal browser is the location bar. In the Tauri webview the page handler runs. On the browser stand-in, confirm the dialog opened; if Chrome stole the key, the stand-in did not exercise the shortcut and the click path is not a substitute you should silently call a pass. Report it.
 - Alt+Enter is the grid drop. Plain Enter opens single view.
-- Fuzzy match is on channels already added. A brand-new name is the add row, not a filter hit.
+- Alt+Enter takes the pane that the pointer went into last (a click, Tab or Ctrl+number counts as well), or else the focused one. Do it from the grid: in view 1 it changes the grid that you don't see.

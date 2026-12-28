@@ -1,6 +1,6 @@
 # Emote menu
 
-The smiley button next to Send opens a grid of emotes. Tabs are favourites, Recent, Channel, Global, BTTV, and 7TV. A search box filters them. Right-click an emote to favourite it. The footer names the emote under the pointer.
+The smiley button next to Send opens a grid of emotes. Tabs are Favourites, Recent, Channel, Global, BTTV, and 7TV. A search box filters them. Right-click an emote to favourite it. The footer names the emote under the pointer.
 
 ## Sub-features
 
@@ -20,17 +20,17 @@ The smiley button next to Send opens a grid of emotes. Tabs are favourites, Rece
 
 Preconditions:
 
-- Desktop window, `geckotown` joined, mock login done ([twitch-login.md](./twitch-login.md)), message box visible for `#geckotown`.
-- The mock serves small 7TV, BTTV, and FFZ sets, including `Kappa` and `geckoWave`. Pictures are served by the mock, not the public CDNs.
+- Desktop window, `geckotown` joined, mock login done ([twitch-login.md](./twitch-login.md)), message box visible for `#geckotown` ([composer.md](./composer.md)).
+- The mock serves small 7TV, BTTV, and FFZ sets, including `Kappa` and `geckoWave`. Their pictures come from the mock too, except BTTV's: the app always asks `cdn.betterttv.net` for those, which doesn't know the mock's emotes.
 
-- **Open.** Click the message box first: in chats up to 640 px wide the smiley only shows while the caret is in it. Then run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid emote-picker-button`. Wait for test id `emote-picker` and the textbox "Search emotes". Screenshot `--out emotes/menu.png`.
-- **Search.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Search emotes" --value Kappa`. An emote button whose name contains `Kappa` is shown.
-- **Insert.** Click that emote button. The message box contains `Kappa` and the line has not been sent (the log does not gain a new `Kappa` line from you). Screenshot `--out emotes/inserted.png`.
-- **Favourite.** Open the menu again, right-click the Kappa emote (`--button right`). `side-effect` shows `favoriteEmotes` with one `provider:id` entry. The favourites tab lists it.
+- **Open.** Put the caret in the box first, because narrow chats show the smiley only then: `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --label "Message #geckotown"`. Then run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid emote-picker-button` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --testid emote-picker`. Screenshot `--out emotes/menu.png`.
+- **Search.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Search emotes" --value Kappa` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --attr data-emote-tile=Kappa`.
+- **Insert.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --attr data-emote-tile=Kappa`. The menu closes. The message box contains `Kappa` and the line has not been sent (the log does not gain a new `Kappa` line from you). Screenshot `--out emotes/inserted.png`.
+- **Favourite.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid emote-picker-button`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Search emotes" --value Kappa` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --attr data-emote-tile=Kappa --button right`. The menu stays open, and `side-effect` shows `favoriteEmotes` with one `provider:id` entry. Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Search emotes" --value ""`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role tab --name "Favourites"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --attr data-emote-tile=Kappa`: the tab lists it. Close with `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser key --key Escape` and empty the box with `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Message #geckotown" --value ""`.
 
 ## Gotchas
 
-- The smiley button is absent while logged out, in read only, or when the emote menu is switched off. In chats up to 640 px wide it is hidden while the caret isn't in the message box.
+- The smiley button is absent while logged out, in read only, or when the emote menu is switched off. In narrow chats it is hidden while the caret isn't in the message box.
 - "Emote menu" is also a settings row. If two matches are reported, Settings is open. Close it and use `--testid emote-picker-button`.
 - Right-click favourites. A left click inserts the name instead.
-- Global and channel sets load in the background. If the grid is empty, wait and reopen; do not call the emote APIs yourself. If a provider failed, a warning shows beside the chat's name and [emote-settings.md](./emote-settings.md) lists it under Emote problems.
+- The menu opens on the tab that you used last. The first time that is Recent, which is empty until you use an emote: choose another tab. The sets load in the background; do not call the emote APIs yourself. If a provider failed, a warning shows beside the chat's name and [emote-settings.md](./emote-settings.md) lists it under Emote problems.
