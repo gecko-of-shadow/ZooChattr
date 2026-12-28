@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Composer } from "@/components/chat/Composer";
 import { ANCHOR_MOVED } from "@/components/chat/useAnchorAbove";
@@ -8,6 +8,7 @@ import { chat } from "@/lib/chat/controller";
 import { isNarrow, nameFits } from "@/lib/gridLayout";
 import { useTheme } from "@/lib/useTheme";
 import { useWindowSize } from "@/lib/useWindowSize";
+import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { useUi } from "@/store/ui";
 import { beginChannelDrag } from "./gridDrag";
@@ -118,12 +119,15 @@ function useWriting(state: string): boolean {
         timer = window.setTimeout(look, 30);
         return;
       }
+      // One that arrives in the middle of a press stays closed until the button is up, also when the caret came along.
+      const pressed = arrived && document.documentElement.matches(":active");
       const active = document.activeElement;
       const mine = !!active && (boxHome.contains(active) || active.closest("[data-testid='spell-menu']") !== null);
-      const now = boxHome.querySelector("[data-composer]") !== null && (mine || boxHome.querySelector("[aria-expanded='true']") !== null);
+      const now = !pressed && boxHome.querySelector("[data-composer]") !== null && (mine || boxHome.querySelector("[aria-expanded='true']") !== null);
       setWriting(now);
       // The emote picker can close without the caret moving.
-      if (now && !mine) timer = window.setTimeout(look, 300);
+      if (pressed) timer = window.setTimeout(look, 30);
+      else if (now && !mine) timer = window.setTimeout(look, 300);
     };
     const later = () => {
       window.clearTimeout(timer);
@@ -171,7 +175,7 @@ export function MovingBox({ channel }: { channel: string }) {
   // While you write, the box takes the whole line, and a short one's neighbour too. In a narrow window it covers all of the
   // window's line. At once and not when the text gets long, or the text would jump while you type.
   const wide = writing && (view > 1 || narrow);
-  // The chat's name stands there once: beside the box, or in it. One chat alone gives its place to the text while you write.
+  // The chat's name stands there once: beside the box, or in it. One chat alone in a window with room gives its place to the text while you write.
   const beside = wide ? !tiny : named && !(view === 1 && writing);
 
   useLayoutEffect(() => {
@@ -245,14 +249,17 @@ export function MovingBox({ channel }: { channel: string }) {
     <>
       {wide ? (
         <span
-          className="flex h-full shrink-0 cursor-grab items-center gap-2 pl-2.5 text-[13px] font-semibold active:cursor-grabbing"
-          title={`#${name}. Drag to swap chats. Double-click to open alone. Right-click: more.`}
-          data-drag
-          onPointerDown={(event) => beginChannelDrag(event, channel, "box")}
-          onMouseDown={(event) => beginChannelDrag(event, channel, "box")}
-          onDoubleClick={() => {
-            if (opened < first.at) chat.focus(channel);
-          }}
+          className={cn("flex h-full shrink-0 items-center gap-2 pl-2.5 text-[13px] font-semibold", view > 1 && "cursor-grab active:cursor-grabbing")}
+          title={view > 1 ? `#${name}. Drag to swap chats. Double-click to open alone. Right-click: more.` : `#${name}. Right-click: more.`}
+          // One chat alone has nothing to swap with.
+          {...(view > 1 && {
+            "data-drag": true,
+            onPointerDown: (event: ReactPointerEvent) => beginChannelDrag(event, channel, "box"),
+            onMouseDown: (event: ReactMouseEvent) => beginChannelDrag(event, channel, "box"),
+            onDoubleClick: () => {
+              if (opened < first.at) chat.focus(channel);
+            },
+          })}
         >
           <ChannelAvatar login={channel} className="size-5 text-[10px]" />
           {tiny ? null : `#${name}`}

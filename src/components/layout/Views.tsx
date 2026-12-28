@@ -351,13 +351,13 @@ function SingleHeader({ login }: { login: string }) {
       <ContextMenuPrimitive.Trigger
         render={
           <div
-            className="zc-head zc-line flex h-8 shrink-0 items-center gap-2 border-t border-accent-2 bg-surface pr-1 pl-3"
+            className="zc-line flex h-8 shrink-0 items-center gap-2 border-t border-accent-2 bg-surface pr-1 pl-3"
             data-line-left
             data-line-right
             data-has-box={box === "box" || undefined}
             data-testid="single-header"
             data-single-header={login}
-            title={`#${view.displayName ?? login}. Right-click: more`}
+            title={`#${view.displayName ?? login}${viewers === undefined || viewers === null ? "" : `, ${liveLabel(viewers)}`}. Right-click: more.`}
           />
         }
       >
@@ -482,7 +482,7 @@ function ChatBox({ login, index, place }: { login: string; index: number; place:
             <header
               className={cn(
                 // Dragging it must not select chat text on its way.
-                "zc-head zc-line flex h-8 shrink-0 cursor-grab items-center gap-2 border-t bg-surface pr-1 pl-3 select-none active:cursor-grabbing",
+                "zc-line flex h-8 shrink-0 cursor-grab items-center gap-2 border-t bg-surface pr-1 pl-3 select-none active:cursor-grabbing",
                 // The focused pane: a tinted line (and a word for screen readers in the section name).
                 active ? "border-accent-2 bg-accent-2/20" : "border-border",
               )}
@@ -593,7 +593,12 @@ export function GridView() {
   useLayoutEffect(() => {
     const el = canvas.current;
     if (!el) return;
-    const read = () => useUi.setState({ gridHeight: el.getBoundingClientRect().height });
+    const read = () => {
+      const { height, bottom } = el.getBoundingClientRect();
+      // A notice can lie under the chats: a picker over all of them ends above it (index.css).
+      el.style.setProperty("--under-chats", `${window.innerHeight - bottom}px`);
+      useUi.setState({ gridHeight: height });
+    };
     // The first time at once, or the first frame shows another layout.
     read();
     const observer = new ResizeObserver(read);

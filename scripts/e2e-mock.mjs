@@ -447,13 +447,14 @@ await step("the emote card under the pointer is solid: no blur, no shadow", asyn
   await page.locator('.chat-row img[alt="LilZ"]').last().hover();
   const card = page.getByTestId("emote-card");
   await card.getByText("LilZ").waitFor({ timeout: 3_000 });
-  await shot("05b2-emote-card");
+  // At once: a picture that loads late moves the emote, and the card goes.
   const look = await card.evaluate((el) => {
     const { backdropFilter, backgroundColor, borderTopWidth } = getComputedStyle(el);
     return { backdropFilter, backgroundColor, borderTopWidth, shadow: /\bshadow-/.test(el.className) };
   });
   const seeThrough = /\/ 0?\.\d|rgba\(/.test(look.backgroundColor);
   if (look.backdropFilter !== "none" || seeThrough || look.shadow || look.borderTopWidth !== "1px") throw new Error(JSON.stringify(look));
+  await shot("05b2-emote-card");
   await page.mouse.move(0, 0);
   await card.waitFor({ state: "detached", timeout: 3_000 });
 });
@@ -613,7 +614,7 @@ await step("Ctrl+G, Ctrl+K, Ctrl+1, drag swap and picker replace", async () => {
 
   // The message box lies over a chat's whole line for a moment after you wrote there.
   await page.locator(".zc-line-box-wide").waitFor({ state: "detached", timeout: 3_000 });
-  const source = page.getByTestId(`grid-header-${before[0]}`).locator("h2");
+  const source = page.getByTestId(`grid-header-${before[0]}`).locator(".zc-picture");
   const target = page.locator(`[data-grid-channel="${before[1]}"]`);
   const a = await source.boundingBox();
   const b = await target.boundingBox();
@@ -1597,7 +1598,7 @@ await step("small window with nine chats: names swap them, and a chat's picker o
   await view(9);
   for (const [i, name] of ["geckotown", "lizardlounge"].entries()) if ((await paneOf(name)) !== i) await pick(i, name);
   await shot("08b-small-window-grid");
-  const from = await page.getByTestId("grid-header-geckotown").locator("h2").boundingBox();
+  const from = await page.getByTestId("grid-header-geckotown").locator(".zc-picture").boundingBox();
   const to = await page.locator('[data-grid-channel="lizardlounge"]').boundingBox();
   await page.mouse.move(from.x + 6, from.y + from.height / 2);
   await page.mouse.down();
@@ -1612,9 +1613,42 @@ await step("small window with nine chats: names swap them, and a chat's picker o
   await page.keyboard.press("Escape");
   await page.getByTestId("channel-picker").waitFor({ state: "detached", timeout: 3_000 });
   // No room for "−" there: it is in the menu of the chat's name.
-  await page.getByTestId("grid-header-geckotown").locator("h2").click({ button: "right" });
+  await page.getByTestId("grid-header-geckotown").locator(".zc-picture").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Clear this pane" }).click();
   await page.getByTestId("pane-empty-1").waitFor({ timeout: 3_000 });
+});
+
+await step("small window without the channel check: a press on another chat's button counts while you write", async () => {
+  // The box and the caret come along at the press. The open box must not lie over the button then.
+  const own = await browser.newContext({ viewport: { width: 550, height: 416 }, reducedMotion: process.env.E2E_MOTION === "reduce" ? "reduce" : "no-preference" });
+  try {
+    const session = await page.evaluate(() => sessionStorage.getItem("zoochattr.session"));
+    const app = await own.newPage();
+    await app.addInitScript((session) => {
+      sessionStorage.setItem("zoochattr.session", session);
+      const names = ["geckotown", "lizardlounge", "penguinpond", "turtlebay"];
+      localStorage.setItem("zoochattr.settings", JSON.stringify({ channels: names, gridChannels: names, gridSlots: 4, mode: "grid", focused: "geckotown", confirmChannelSwitch: false }));
+    }, session);
+    await app.goto(url);
+    const input = app.locator("[data-composer]");
+    await input.click({ timeout: 10_000 });
+    await app.locator(".zc-line-box-wide").waitFor({ timeout: 2_000 });
+    const button = await app.getByTestId("pane-pick-3").boundingBox();
+    await app.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await app.mouse.down();
+    await app.waitForTimeout(150);
+    await app.mouse.up();
+    await app.getByTestId("channel-picker").waitFor({ timeout: 2_000 });
+    await app.keyboard.press("Escape");
+    // The view numbers open under the pointer, and the message box over them.
+    await app.getByTestId("bottom-bar-left").getByRole("radiogroup").hover();
+    await app.keyboard.press("Control+3");
+    await app.locator(".zc-line-box-wide").waitFor({ timeout: 2_000 });
+    const top = await app.evaluate(() => document.elementFromPoint(60, innerHeight - 14)?.closest(".zc-line-box") !== null);
+    if (!top) throw new Error("the view numbers lie over the message box");
+  } finally {
+    await own.close();
+  }
 });
 
 await step("an open chat lets go of lines that left its buffer", async () => {
@@ -1641,22 +1675,28 @@ await step("an open chat lets go of lines that left its buffer", async () => {
     await mockPost("/__burst?channel=geckotown&n=900");
     await newest(900);
     await app.waitForTimeout(500);
-    // React holds on to the previous screen until the next change. When all 900 lines came in one go, that is the whole
-    // old buffer, so one more line has to follow before counting.
-    const lastLine = await app.locator(".chat-row").last().textContent();
-    await mockPost("/__burst?channel=geckotown&n=1");
-    await app.waitForFunction((before) => [...document.querySelectorAll(".chat-row")].at(-1)?.textContent !== before, lastLine, { timeout: 10_000 });
-    await app.waitForTimeout(500);
-    // Collects garbage first, then finds every object that is still in memory.
     const cdp = await own.newCDPSession(app);
     const { result: proto } = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" });
-    const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
-    const { result } = await cdp.send("Runtime.callFunctionOn", {
-      objectId: objects.objectId,
-      functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'twitchEmotes') && Object.hasOwn(o, 'badges')).length; }",
-      returnByValue: true,
-    });
-    if (result.value < 400 || result.value > 600) throw new Error(`${result.value} lines in memory for a buffer of 400`);
+    let held = 0;
+    // React holds on to the previous screen until the next change, and now and then for one more. When all 900 lines came
+    // in one go, that is the whole old buffer. So one more line follows before each count. Lines that leak stay in every count.
+    for (let i = 0; i < 4; i++) {
+      const lastLine = await app.locator(".chat-row").last().textContent();
+      await mockPost("/__burst?channel=geckotown&n=1");
+      await app.waitForFunction((before) => [...document.querySelectorAll(".chat-row")].at(-1)?.textContent !== before, lastLine, { timeout: 10_000 });
+      await app.waitForTimeout(500);
+      // Collects garbage first, then finds every object that is still in memory.
+      const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
+      const { result } = await cdp.send("Runtime.callFunctionOn", {
+        objectId: objects.objectId,
+        functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'twitchEmotes') && Object.hasOwn(o, 'badges')).length; }",
+        returnByValue: true,
+      });
+      await cdp.send("Runtime.releaseObject", { objectId: objects.objectId });
+      held = result.value;
+      if (held >= 400 && held <= 600) break;
+    }
+    if (held < 400 || held > 600) throw new Error(`${held} lines in memory for a buffer of 400`);
   } finally {
     await own.close();
   }

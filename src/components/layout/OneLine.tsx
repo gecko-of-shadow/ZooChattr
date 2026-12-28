@@ -35,11 +35,13 @@ function useWholeSwitch(): boolean {
  * leave room for what LineControls puts over them.
  */
 export function useLineMarks(): void {
+  const ready = useChat((s) => s.ready);
   const narrow = useWindowSize(isNarrow);
   const bare = useChat((s) => s.settings.chromeHidden);
   const whole = useWholeSwitch();
   const away = useChat(useShallow((s) => mentionsElsewhere(s.settings.mode, s.settings.focused, s.settings.gridChannels, s.channels)));
   useLayoutEffect(() => {
+    if (!ready) return;
     const root = document.documentElement;
     root.dataset.line = "";
     root.toggleAttribute("data-narrow", narrow);
@@ -51,7 +53,7 @@ export function useLineMarks(): void {
       root.style.removeProperty("--line-left");
       root.style.removeProperty("--line-right");
     };
-  }, [narrow, bare, whole, away]);
+  }, [ready, narrow, bare, whole, away]);
 }
 
 /**
@@ -109,7 +111,6 @@ function MentionsElsewhere() {
         requestAnimationFrame(() => focusMessageBox(away.top));
       }}
       aria-label={label}
-      data-mentions
       data-testid="mentions-elsewhere"
       title={`${label}\nClick: open #${away.top} alone`}
     >

@@ -476,9 +476,6 @@
 .zc-pane-grid[data-grid-last="2"] > :last-child {
   grid-column: span 2;
 }
-.zc-pane-grid[data-grid-last="3"] > :last-child {
-  grid-column: span 3;
-}
 .zc-pane-grid[data-grid-cols="1"] > *,
 .zc-pane-grid[data-grid-cols="2"] > :nth-child(2n + 1),
 .zc-pane-grid[data-grid-cols="3"] > :nth-child(3n + 1) {
@@ -712,10 +709,20 @@
   }
 }
 
+/* The selected chat's line is tinted: its quiet texts get stronger there, or they'd be too faint (themeContrast.test.ts). */
+.zc-pane-grid > [data-active] > .zc-line {
+  --muted-foreground: color-mix(in srgb, var(--zc-muted) 45%, var(--zc-text));
+  --danger-text: color-mix(in srgb, var(--zc-danger) 35%, var(--zc-text));
+}
+/* Its frame lies over the edge of its chat, so the keyboard's ring goes inside it. */
+.zc-pane-grid > [data-active] [data-testid="chat-log-scroll"]:focus-visible {
+  outline-offset: -5px;
+}
+
 /* A small pane has no room for its channel picker: it opens over all the chats. */
 .zc-pane-grid[data-small] .zc-picker {
   position: fixed;
-  inset: 0 0 2rem;
+  inset: 0 0 calc(var(--under-chats, 0px) + 2rem);
   z-index: 15;
 }
 .zc-pane-grid[data-small] .zc-picker .zc-corner-row {
@@ -734,9 +741,10 @@
   }
 }
 
-/* A very narrow pane keeps the room for its chat's name: "−" and the speaker aren't there. "−" is in the name's menu too. */
+/* A very narrow pane keeps the room for its chat's name: "−" isn't there, and the speaker only
+   while it reads. Both are in the name's menu too. */
 @container pane (max-width: 15rem) {
-  .zc-line > .zc-tts,
+  .zc-line > .zc-tts:not([aria-pressed="true"]),
   .zc-line > .zc-pane-buttons > [data-testid*="-clear"] {
     display: none;
   }
@@ -746,7 +754,8 @@
   }
 }
 @container pane (max-width: 9rem) {
-  .zc-line .zc-picture {
+  .zc-line .zc-picture,
+  .zc-line > .zc-tts[aria-pressed="true"] {
     display: none;
   }
 }
@@ -951,6 +960,10 @@
   background: var(--zc-surface);
   border: solid var(--zc-accent-2);
   border-width: 1px 0 0 1px;
+}
+/* In a narrow window it covers the views too, also when they stand open under a resting pointer. */
+[data-narrow] .zc-line-box-wide {
+  z-index: 27;
 }
 .zc-line-box-wide form {
   min-width: 0;
@@ -1371,6 +1384,11 @@ html[data-skin="highcontrast"] .chat-row.chat-row-deleted {
   }
   .zc-status-ring.border-r-transparent {
     border-right-color: transparent;
+  }
+  /* Shadows and tints vanish: the selected chat's frame. */
+  .zc-pane-grid > [data-active]::before {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
   .chat-row[data-mention="true"] {
     border-left: 3px solid Highlight;

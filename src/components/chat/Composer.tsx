@@ -176,8 +176,8 @@ function CompletionBar({
 const sharedDrafts = new Map<string, string>();
 const sharedHistories = new Map<string, string[]>();
 
-/** Message input for one channel. `compact` is the slim version used inside grid boxes; `hint` replaces "Send to #name". */
-export function Composer({ channel, compact = false, hint }: { channel: string | null; compact?: boolean; hint?: string }) {
+/** Message input for one channel. `hint` is what the empty box says. */
+export function Composer({ channel, compact = false, hint }: { channel: string | null; compact?: boolean; hint: string }) {
   const auth = useChat((s) => s.auth);
   const writeStatus = useChat((s) => s.write?.status);
   const room = useChat((s) => (channel ? s.channels[channel]?.roomState : undefined));
@@ -625,7 +625,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
               setTimeout(() => inputRef.current?.focus(), 0);
             }}
           >
-            {/* The label stays in the middle; the rules keep the right end, so the button is as wide in every channel. */}
+            {/* The label, and the rules at the right end. */}
             <span className="grid w-full min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2">
               <span />
               <span className="truncate">
@@ -751,7 +751,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
                 setSpellArmed(true);
                 setFocused(true);
               }}
-              placeholder={!connected ? "Connecting your account to Twitch chat…" : (hint ?? `${theme.sendVerb} to #${channel}`)}
+              placeholder={!connected ? "Connecting your account to Twitch chat…" : hint}
               title={`${theme.sendVerb} to #${channel} as ${auth.login}`}
               aria-label={`Message #${channel}`}
               data-composer={channel}

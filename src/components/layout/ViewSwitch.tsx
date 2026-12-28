@@ -4,13 +4,14 @@ import { VIEW_SIZES, viewForSlots, type ViewSize } from "@/lib/gridLayout";
 import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 
+/** Not how they lie: a narrow window has fewer columns. */
 const VIEW_HINTS: Record<ViewSize, string> = {
   1: "1 chat (single). Ctrl+G switches; Esc returns to the grid.",
-  2: "2 chats side by side",
-  3: "3 chats in a row",
-  4: "4 chats, 2 by 2",
-  6: "6 chats, 3 by 2",
-  9: "9 chats, 3 by 3",
+  2: "2 chats",
+  3: "3 chats",
+  4: "4 chats",
+  6: "6 chats",
+  9: "9 chats",
 };
 
 /** The 1 · 2 · 3 · 4 · 6 · 9 switch at the bottom left. 1 is Single; the others are grid views. `testIds` off for copies (Settings). */

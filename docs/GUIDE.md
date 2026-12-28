@@ -1,0 +1,69 @@
+# Guide
+
+Everything ZooChattr does, in detail. New here? Start with the [front page](../README.md).
+
+## Layout
+
+- **Many channels, one window.** Follow as many Twitch chats as you want. Connections stay open while the app runs, and drops are recovered automatically with backoff.
+- **Chats up to the window's edges.** Nothing sits above or between the chats. One line at the bottom holds the rest: each chat's name under its chat, the message box beside the name of the chat you're in, the view switch (1 · 2 · 3 · 4 · 6 · 9) at the left end, the Settings gear and connection dot at the right end. While you write, the message box takes the whole line of its chat, and in narrow chats the line beside it too. There the emote button shows while you're in the box, and Send once there's text.
+- **A title bar that comes when you need it.** Point at the top edge of the window: drag there to move it, double-click to maximize it, or use the usual buttons on the right. Snapping works as in any other window.
+- **The same look at every size.** In a small window the chats go into fewer columns, and the last one takes the rest of its row, so every open chat stays in view and nothing scrolls. While you write there, the message box covers the whole line. When a chat is too narrow for its − or its speaker button, right-click its name: both are in that menu.
+- **Pick how many chats.** The view switch sets the layout: 1 shows one chat; the others lay out 2 side by side, 3 in a row, 2 by 2, 3 by 2 or 3 by 3 (in fewer columns when the window is narrow). In narrow chats the switch shows only the current number: point at it for the others. Ctrl+G flips between one chat and the grid, Esc goes back to the grid. A brighter frame and line mark the chat you're in. Drag a chat's picture onto another chat to swap them, double-click it to read that chat alone.
+- **A channel picker in every pane.** Two buttons beside each chat's name: − empties the pane (it keeps its place, also after a restart) and ⋯ opens the picker inside the pane, or over all the chats when the panes are small. The picker has a search box and two lists: Following (the channels you follow on Twitch, newest follow first) and Added (channels you added by hand). A green dot means the channel is live; a number counts mentions or unread lines. Click a row (or use the arrow keys and Enter) to show it in that pane; Esc or Back closes the picker. Type a name, `#name` or twitch.tv link that isn't listed to add it. Only channels you open are joined in chat, so following 200 channels doesn't open 200 chats. Ctrl+K jumps between open channels.
+- **Channel menu.** Right-click a chat's name or a picker row (or press the Menu key in the picker) for Open alone, Emote status, Reload emotes, Read this chat aloud (with text to speech on), Open on twitch.tv, Move up/down, Clear this pane and Leave. Beside the name you see how many people watch or "offline", the room modes, and a warning when an emote source failed.
+- **Only chat.** Ctrl+Shift+H hides the message box, the view switch and the gear; a floating Show UI button brings them back. Settings → Window & startup lists every keyboard shortcut.
+
+## Chatting
+
+- **Chat as yourself.** Log in with Twitch's device login (type a code at twitch.tv/activate; your password never touches ZooChattr). The message box sends to the chat whose name it stands beside; click a chat or press Ctrl+1 … Ctrl+9 to pick another. Enter sends, `/me` works, and ↑/↓ recall what you sent. The box shows emote-only, followers-only, subs-only and slow mode.
+- **Right room.** With "Confirm channel before typing" on (the default), the message box stays locked after you switch chats until you press "chat in #channel" (in narrow chats just "#channel"), so a message does not land in the wrong chat.
+- **Spell check.** Uses Windows' own spell checker, offline, and only asks it to check and suggest. Words are underlined after you stop typing. Emotes, names, commands, links and words that three or more chatters used in the last 48 hours are left alone. Fixes for the word you just typed appear above the message box (click, or Alt+1 to Alt+3); Backspace right after puts your word back. A right-click has Add to dictionary and Ignore for this session. English (US) only; without a Windows dictionary for it, a built-in one is used.
+- **Just reading.** Ctrl+Shift+R turns Read only on or off (also in Settings → Chat & mentions); it hides the message box so you can't chat by accident.
+- **IRC feel.** Dense log with timestamps, badges, name colors (lifted for readability), reply context, sub/raid events, first-time-chatter eggs, moderator deletions, and links that open in your browser. Hover a chat line and use Reply to answer that message; Esc or × clears it. Clicking a name inserts an `@mention`.
+
+## Emotes
+
+- **Emotes everywhere.** Twitch emotes come from chat tags. 7TV, BetterTTV and FrankerFaceZ load global and channel sets for every joined channel, including zero-width overlay emotes, and refresh about once an hour. If a provider is down, its emotes are skipped, a warning shows beside the chat's name, and Emote status (channel menu) says why.
+- **Emote menu.** The smiley button in the message box opens a grid of emotes with a search box and tabs for ★ (favourites), Recent, Channel, Global, BTTV and 7TV. The footer names the emote under the pointer and its source. Scrolling loads more, so big packs don't freeze. Right-click any emote to favourite it.
+- **Tab completion.** Type the first letters and press Tab; Tab again or the arrow keys cycle the matches (Shift+Tab goes back), or click one in the strip above the box. Emote names that start with what you typed come first, then names that contain it, then people who have spoken in that chat. A word starting with `@` completes people only. Enter while a completion is open accepts it without sending.
+- **Size and motion.** Draw emotes at 1×, 1.5× or 2×. Animated emotes can play always, only on hover, or never (still frames from each provider).
+- **Switches for everything.** Turn each source on or off, keep or drop overlay emotes, block emotes by name so they stay plain words, and toggle the hover preview.
+- **Remember emotes.** Emote lists are cached on this device (channel sets for an hour, global sets for twelve) so pictures show the moment a channel opens, then refresh in the background. One button clears them.
+- **Problems list.** When a 7TV, BetterTTV or FrankerFaceZ download fails, Settings → Emotes keeps the last 20 failures; Clear empties the list.
+
+## Reading and notifications
+
+- **Reading comfort.** Chat text size from 10 to 40px (emotes scale with it), extra highlight words that count as mentions like your name does, and deleted messages either kept readable (faded and crossed out) or hidden.
+- **Mention sound.** Off by default. A short chime when your name, a reply to you, or a highlight word shows up in any open chat, including ones not on screen. A cooldown of 1 to 120 seconds keeps a busy room quiet. Settings → Chat & mentions has a Play button to preview it.
+- **Per channel.** Turn any emote source, the emote menu, Tab completion, preview, highlight words or deleted-message display off for one channel only.
+- **Themes.** Settings → Appearance has 13 choices in three groups. Themes: Auto (follows Windows light or dark, with a pick for each), Crested gecko (the default), Dark, Light, Eye comfort and Paper. Animals: Penguin, Sea turtle and Elephant, each with its own mascot, colors and send button (Squawk, Bloop, Trumpet). Accessibility: Deuteranopia, Protanopia, Tritanopia and High contrast. Every theme keeps text at 4.5:1 contrast or better, and the saved theme is applied before the window first paints.
+
+## App and data
+
+- **Lives in the tray.** Closing the window keeps ZooChattr running in the system tray, so chats stay connected; the tray tooltip counts your mentions. Right-click the tray icon and choose Quit to exit (with a confirmation), or turn close-to-tray off in Settings. Opening the exe again brings the running copy back instead of starting a second one. Optional **Start with Windows** (off by default).
+- **Settings in the window.** The gear (or tray › Settings…) opens Settings inside the main window, so chat keeps running behind it. A search box finds any option; eight sections: Appearance, Chat & mentions, Emotes, Per channel, Text to speech, Window & startup, Account & history, About & data.
+- **Remembers you.** Channels, view, theme, favourites, window position and every preference survive restarts. Back them up to a JSON file, restore that file on another machine, or reset to defaults from Settings → About & data. Your Twitch login is never part of a backup. The window position is written after you finish dragging, not on every pixel. If `settings.json` can't be read, it is moved aside instead of being overwritten.
+- **Chat history.** Keeps about 48 hours of messages per channel in `ZooChattr-data/chat` so logs come back after you quit (on by default; toggle in Settings → Account & history). Chat missed while ZooChattr was closed or offline is filled in from the free public service [recent-messages.robotty.de](https://recent-messages.robotty.de/), which keeps 24 hours and at most 800 lines per channel. That service learns which channels you open; to stop asking it, turn off **Fill in from recent-messages** in Settings → Account & history. If you run your own history server, paste its read token there and ZooChattr asks that one first.
+- **Text to speech.** Reads chat aloud with Google's Chirp 3 HD voices, for the channels you pick with the speaker button beside each chat's name. Off by default. To use it, turn it on in Settings → Text to speech and add your own Google Cloud API key, which is kept in Windows Credential Manager. The chat it reads is sent to Google, and Google bills the key's project. A monthly limit (1,000,000 characters unless you change it) turns it off before Google starts to charge, as long as nothing else uses that project.
+- **Updates.** Checks GitHub for a newer portable build on launch and every few hours; Settings → About & data has a manual check. Before installing, the app checks that the download is a release of this repository and that its SHA-256 fingerprint matches the `.sha256` file published with it; if not, nothing changes. The old exe is kept as a backup until the new one has run for 30 seconds. Updating keeps your data folder.
+- **Portable.** One `.exe`, nothing to install. Settings live in a `ZooChattr-data` folder next to it.
+
+## Where the login is stored
+
+| Platform | Token storage |
+| --- | --- |
+| Windows | Windows Credential Manager, generic credential `twitch-session.ZooChattr` |
+| macOS | Keychain |
+| Linux (dev only) | Kernel keyring, cleared when you log out of your desktop session |
+
+The token is never written into the portable folder. **Log out** revokes it on Twitch and deletes it. If the credential store refuses to save it, ZooChattr keeps the login for the current session only and tells you. The history server's read token is kept in the same store.
+
+ZooChattr asks for `chat:read` and `chat:edit` (read and send chat) and `user:read:follows` (list the channels you follow, in the channel picker). It only reads your follows; it can't follow or unfollow anyone. If you logged in before the follows permission was added, the picker shows "Sign in again to see follows" until you log in once more. The token is re-validated every hour, as Twitch requires, and refreshed automatically when it expires.
+
+## Troubleshooting
+
+- **"Windows protected your PC":** the exe isn't code-signed. Click **More info → Run anyway**.
+- **"Twitch doesn't recognise this Client ID":** check for extra spaces, and make sure the app's Client Type is **Public**.
+- **Login works but expires right away:** confidential (non-public) Twitch apps can't refresh without a secret. Switch the app to Public, or log in again when asked.
+- **A channel stays on "Joining…" then errors:** the name is misspelled, or the channel is banned or deleted.
+- **Emotes missing in one chat:** open Emote status from the channel menu, or check Settings → Emotes → Problems.
