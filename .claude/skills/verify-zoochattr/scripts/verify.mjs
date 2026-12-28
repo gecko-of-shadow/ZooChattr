@@ -460,6 +460,13 @@ async function runDaemon(runId, visible) {
   fs.writeFileSync(POINTER, JSON.stringify(pointer, null, 2));
   logLine(rt, `daemon listening on 127.0.0.1:${pointer.daemonPort}`);
 
+  const endRun = async (exitCode) => {
+    await shutdown(rt);
+    const { deleteError } = forgetRun(pointer);
+    if (deleteError) logLine(rt, `the data of this run is still there: ${deleteError}`);
+    process.exit(exitCode);
+  };
+
   try {
     await boot(rt);
     rt.ready = true;
@@ -476,9 +483,7 @@ async function runDaemon(runId, visible) {
     // The run directory is deleted now, and the reason is often in these logs.
     const logs = path.join(runtimeDir, "logs");
     if (fs.existsSync(logs)) fs.cpSync(logs, path.join(evidenceDir, "logs"), { recursive: true });
-    await shutdown(rt);
-    forgetRun(pointer);
-    process.exit(1);
+    await endRun(1);
   }
 
   if (rt.onScreen) return;
@@ -486,9 +491,7 @@ async function runDaemon(runId, visible) {
   setInterval(async () => {
     if (Date.now() - lastUsed < FORGOTTEN_AFTER_MS) return;
     logLine(rt, "no command for two hours: ending this hidden run");
-    await shutdown(rt);
-    forgetRun(pointer);
-    process.exit(0);
+    await endRun(0);
   }, 60_000);
 }
 
@@ -1463,7 +1466,10 @@ async function launch(visible) {
   throw new Error("launch timed out after 12 minutes. See verification-evidence for launch.txt.");
 }
 
-/** Deletes what a run left in the temp folder: its data and the pointer to it. */
+/**
+ * Deletes what a run left in the temp folder: its data and the pointer to it. While another program holds the data, the
+ * pointer stays, so that the next cleanup or launch tries again.
+ */
 function forgetRun({ runId, runtimeDir }) {
   let removedRuntime = null;
   let deleteError = null;
@@ -1473,6 +1479,8 @@ function forgetRun({ runId, runtimeDir }) {
       removedRuntime = runtimeDir;
     } catch (err) {
       deleteError = String(err.message || err);
+      // Only errors of the file system have a code. What removeRuntime refuses, it refuses the next time too.
+      if (err.code) return { removedRuntime, deleteError };
     }
   }
   if (readPointer()?.runId === runId) fs.rmSync(POINTER, { force: true });
@@ -1497,6 +1505,8 @@ async function cleanup() {
   }
   if (isHarness(pointer)) await endHarness(pointer.daemonPid);
   const { removedRuntime, deleteError } = forgetRun(pointer);
+  // `shutdown` does this too, but a harness that crashed or hung never got there.
+  if (pointer.surface === "desktop") forgetVerifyLogin();
   const evidence = pointer.evidenceDir;
   process.stdout.write(`${JSON.stringify({ ok: deleteError == null, removedRuntime, deleteError, evidenceKept: evidence, evidenceStillThere: evidence ? fs.existsSync(evidence) : false }, null, 2)}\n`);
   if (deleteError) process.exitCode = 1;

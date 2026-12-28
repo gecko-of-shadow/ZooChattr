@@ -21,11 +21,12 @@ Preconditions:
 
 - Desktop doctor (not the browser stand-in). The stand-in does not write `chat/*.jsonl`.
 - `geckotown` joined so the welcome line exists.
-- The same `dataDir` printed by launch. Cleanup deletes it, so restore has to be a second launch that reuses a copy of the directory. This harness always creates a new empty directory. Restoring across two launches is not one `launch` call. Report restore as a second manual launch with `ZOOCHATTR_DATA_DIR` pointed at a copy of the evidence-time data dir, or leave restore unchecked if you did not do that.
+- The data directory: `launch` prints it as `dataDir`. Cleanup deletes it.
 
 - **Wait for the file.** The app appends about every 30 seconds, and also on page hide. After the welcome line has been on screen, wait 35 seconds, then look in the data directory for `chat/geckotown.jsonl`. The line text `grab a warm rock` is inside it. Copy that file into the evidence directory yourself if you want it kept; cleanup deletes the data directory.
 - **Clear.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Account & history"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid clear-chat-history`. The button now says "Really clear?". Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid clear-chat-history` again and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Chat history cleared"`. `chat/geckotown.jsonl` is gone. The lines from before are gone from the chat too.
 - **Switch off.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role switch --name "Remember chat history"`. `side-effect` shows `"rememberChatHistory": false`, and no file comes back in the `chat` directory.
+- **Restore.** Not possible here: `launch` always starts with a new, empty data directory. Report restore as not driven. Do not start the app yourself with a copy of the data. Without `ZOOCHATTR_VERIFY=1` it opens a normal window on the owner's screen, takes the production single-instance key, and can delete the owner's Startup shortcut.
 
 ## Gotchas
 
