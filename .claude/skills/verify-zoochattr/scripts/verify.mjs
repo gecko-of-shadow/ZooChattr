@@ -964,7 +964,10 @@ async function doHover(rt, body) {
   const spec = specFrom(body);
   if (rt.page) {
     const { locator } = await locatePlaywright(rt, spec);
-    await pointAt(locator, Number(body.timeout || 10_000));
+    const timeout = Number(body.timeout || 10_000);
+    await pointAt(locator, timeout);
+    // Without force this time: it has to fail when something else lies over the target.
+    await locator.hover({ timeout });
     return { ok: true };
   }
   const { elementId } = await locateWebdriver(rt, spec);
