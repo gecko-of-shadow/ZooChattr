@@ -4,9 +4,8 @@ import { cn } from "@/lib/utils";
 import { onMaximizeButton, placeMaximizeButton, watchWindow, windowAction } from "@/lib/platform";
 import { useChat } from "@/store/chat";
 import { useUi } from "@/store/ui";
-import { useOneLine } from "./OneLine";
 
-/** Height of the strip at the top of the window that moves it: the chat headers' own height. */
+/** Height of the strip at the top of the window that moves it. */
 const STRIP = 32;
 /** The pointer has to go this far first, so a click in the strip still is one. */
 const DRAG_PX = 4;
@@ -19,16 +18,16 @@ const HOLD_MS = 1500;
 
 const CONTROLS = "button, input, textarea, select, a";
 /** In the strip, these keep their own click and drag. Everything else there moves the window. */
-const NOT_A_HANDLE = `${CONTROLS}, [role='menu'], [role='dialog'], [role='listbox'], [data-chat-handle], [data-sonner-toast]`;
+const NOT_A_HANDLE = `${CONTROLS}, [role='menu'], [role='dialog'], [role='listbox'], [data-sonner-toast]`;
 
 /** Whether a press here moves the window: the left button, in the top strip, not on something that has its own use. */
 export function movesWindow(event: { button: number; clientY: number; target: EventTarget | null }): boolean {
   if (event.button !== 0) return false;
   const over = event.target instanceof Element ? event.target : null;
-  // The Settings header lies over the chat headers and does their job, over its whole height.
+  // The Settings header lies over the chats and is a title bar over its whole height.
   if (over?.closest("[data-window-handle]")) return !over.closest(CONTROLS);
   if (event.clientY >= STRIP) return false;
-  // Names under the chats: their text goes up to the window's edge, so only the strip that comes up there moves the window.
+  // The chats' text goes up to the window's edge, so only the strip that comes up there moves the window.
   if (document.documentElement.dataset.line !== undefined && !over?.closest("[data-corner][data-bare], .zc-corner-row")) return false;
   return !over?.closest(NOT_A_HANDLE);
 }
@@ -48,13 +47,12 @@ export function wentToTop({ y, step, stops }: { y: number; step: number; stops: 
  * window must also close, minimize and move when the app can't be drawn.
  *
  * The top strip moves the window (Windows itself does the moving, so snapping works) and a double-click maximizes it;
- * minimize, maximize and close are drawn over its right end. With the names under the chats all of that only comes while
- * the pointer is at the top edge. With headers it always shows, and what is under it keeps that corner free
- * (`data-corner`, --window-buttons in index.css).
+ * minimize, maximize and close are drawn over its right end. All of that only comes while the pointer is at the top edge.
+ * Until the app is ready the buttons always show. What else can be up there keeps that corner free (`data-corner`,
+ * --window-buttons in index.css).
  */
 export function WindowFrame() {
-  const line = useOneLine();
-  const onDemand = useChat((s) => s.ready) && line;
+  const onDemand = useChat((s) => s.ready);
   const [state, setState] = useState({ maximized: false, focused: true });
   const [look, setLook] = useState({ over: false, pressed: false });
   const [near, setNear] = useState(false);
@@ -74,11 +72,6 @@ export function WindowFrame() {
     if (over.current.page || over.current.maximize) setNear(true);
     else leaving.current = window.setTimeout(() => setNear(false), LINGER_MS);
   };
-
-  // The strip goes away under the pointer when the window gets too narrow for one line: it doesn't tell of that itself.
-  useEffect(() => {
-    if (!onDemand) point("page", false);
-  }, [onDemand]);
 
   useEffect(() => {
     if (!held) return;

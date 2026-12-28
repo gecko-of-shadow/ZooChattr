@@ -89,6 +89,13 @@ describe("derived colours in index.css", () => {
       // Input placeholders (muted) on the page-coloured input inside a dialog.
       check(skin, "placeholder in inputs", t.muted, t.bg);
       check(skin, "muted on mention highlight", d.mutedOnMention, t.mention);
+      // The selected chat's line: 20 % accent-2 over the page colour.
+      const selected = mixHex(t["accent-2"], t.bg, 0.2);
+      check(skin, "secondary text on the selected chat's line", mixHex(t.muted, t.text, 0.45), selected);
+      check(skin, "danger text on the selected chat's line", mixHex(t.danger, t.text, 0.35), selected);
+      check(skin, "name on the selected chat's line", t.text, selected);
+      check(skin, "speaker on the selected chat's line", t["accent-2"], selected, 3);
+      check(skin, "selected chat's frame", t["accent-2"], t.bg, 3);
       check(skin, "button text on hovered accent", t["on-accent"], d.accentHover);
       check(skin, "warn dot on panels", d.warn, t.surface, 3);
       // Hovered / highlighted menu items and Settings nav rows (--accent) and their secondary text (boosted 50% to text).

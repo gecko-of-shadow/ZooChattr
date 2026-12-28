@@ -3,7 +3,7 @@ import { chat } from "@/lib/chat/controller";
 import { useUi } from "@/store/ui";
 
 /** These lie over a chat all the time: a drop on them means that chat. A drop on Settings or a dialog means none. */
-const OVER_A_CHAT = ".zc-window-buttons, .zc-line-end";
+const OVER_A_CHAT = ".zc-window-buttons, .zc-line-end, .zc-line-box-wide";
 
 function slotAt(x: number, y: number): string | null {
   const top = document.elementsFromPoint(x, y).find((element) => !element.closest(OVER_A_CHAT));

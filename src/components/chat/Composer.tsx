@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, CornerDownRight, MessageSquare, SendHorizontal, X } from "lucide-react";
-import { Mascot } from "@/components/mascots/Mascot";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { completionInsert, tabMatches, type TabMatch } from "@/lib/chat/activeUsers";
@@ -65,24 +64,6 @@ function CompletionEmoteThumb({ emote, still }: { emote: Emote; still: boolean }
       className="max-h-7 max-w-9 object-contain"
       onError={onError}
     />
-  );
-}
-
-/** Shown instead of message boxes while reading anonymously. */
-export function LoginPrompt() {
-  const booting = useChat((s) => s.auth.status === "booting");
-  return (
-    <div className="min-w-0 flex-1" data-testid="login-prompt">
-      <div className="flex w-full flex-wrap items-center gap-3 px-1">
-        <Mascot className="size-7 shrink-0" />
-        <p className="min-w-0 flex-1 pr-(--count-room) text-sm text-muted-foreground">
-          You're reading anonymously. Log in with Twitch to chat back.
-        </p>
-        <Button size="sm" className="h-8" onClick={() => useUi.setState({ loginOpen: true })} disabled={booting}>
-          Log in with Twitch
-        </Button>
-      </div>
-    </div>
   );
 }
 
@@ -195,8 +176,8 @@ function CompletionBar({
 const sharedDrafts = new Map<string, string>();
 const sharedHistories = new Map<string, string[]>();
 
-/** Message input for one channel. `compact` is the slim version used inside grid boxes; `hint` replaces "Send to #name". */
-export function Composer({ channel, compact = false, hint }: { channel: string | null; compact?: boolean; hint?: string }) {
+/** Message input for one channel. `hint` is what the empty box says. */
+export function Composer({ channel, compact = false, hint }: { channel: string | null; compact?: boolean; hint: string }) {
   const auth = useChat((s) => s.auth);
   const writeStatus = useChat((s) => s.write?.status);
   const room = useChat((s) => (channel ? s.channels[channel]?.roomState : undefined));
@@ -400,7 +381,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
   }, [text]);
 
   if (!channel) return null;
-  if (auth.status !== "logged_in") return compact ? null : <LoginPrompt />;
+  if (auth.status !== "logged_in") return null;
 
   const connected = writeStatus === "connected";
   const locked = confirmSwitch && sendAckChannel !== channel;
@@ -424,8 +405,6 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
       setError(null);
       setCompletion(null);
       if (replyTo) clearReplyTarget(channel);
-      // Panes stacked in a narrow window: yours may be scrolled out of sight, and your message with it.
-      document.querySelector(`[data-grid-channel="${CSS.escape(channel)}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (result.error) {
       setError(result.error);
     }
@@ -625,7 +604,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
     <div className="min-w-0 flex-1" data-testid="composer">
       <div className="zc-composer-inner w-full" data-testid="composer-inner">
       {error ? (
-        <div role="alert" className={cn("flex items-start gap-1.5 pr-(--count-room) text-danger-text", compact ? "mb-1 text-[11px]" : "mb-2 text-xs")}>
+        <div role="alert" className={cn("flex items-start gap-1.5 text-danger-text", compact ? "mb-1 text-[11px]" : "mb-2 text-xs")}>
           <CircleAlert className="mt-px size-3.5 shrink-0" />
           {error}
         </div>
@@ -646,7 +625,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
               setTimeout(() => inputRef.current?.focus(), 0);
             }}
           >
-            {/* The label stays in the middle; the rules keep the right end, so the button is as wide in every channel. */}
+            {/* The label, and the rules at the right end. */}
             <span className="grid w-full min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2">
               <span />
               <span className="truncate">
@@ -772,7 +751,7 @@ export function Composer({ channel, compact = false, hint }: { channel: string |
                 setSpellArmed(true);
                 setFocused(true);
               }}
-              placeholder={!connected ? "Connecting your account to Twitch chat…" : (hint ?? `${theme.sendVerb} to #${channel}`)}
+              placeholder={!connected ? "Connecting your account to Twitch chat…" : hint}
               title={`${theme.sendVerb} to #${channel} as ${auth.login}`}
               aria-label={`Message #${channel}`}
               data-composer={channel}

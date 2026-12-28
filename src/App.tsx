@@ -5,12 +5,11 @@ import { QuitConfirmDialog } from "@/components/dialogs/QuitConfirmDialog";
 import { SettingsDialog } from "@/components/dialogs/SettingsDialog";
 import { Mascot } from "@/components/mascots/Mascot";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { BottomBar } from "@/components/layout/BottomBar";
 import { ConnectionBanner } from "@/components/layout/ChatHeader";
 import { QuickSwitcher } from "@/components/layout/QuickSwitcher";
 import { ViewHotkeys } from "@/components/layout/ViewHotkeys";
 import { MovingBox } from "@/components/layout/MovingBox";
-import { LineControls, useLineMarks, useOneLine } from "@/components/layout/OneLine";
+import { LineControls, useLineMarks } from "@/components/layout/OneLine";
 import { EmoteStatusPopover, EmptySingleView, FocusedView, GridView } from "@/components/layout/Views";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -19,7 +18,6 @@ import { setTrayStatus, windowSeen } from "@/lib/platform";
 import { applySkinToDocument } from "@/lib/themes";
 import { useRememberThemeForBoot, useResolvedSkin, useTheme } from "@/lib/useTheme";
 import { installUpdate } from "@/lib/updates";
-import { cn } from "@/lib/utils";
 import { useChat } from "@/store/chat";
 import { closePicker, openSettings, useUi } from "@/store/ui";
 
@@ -34,11 +32,11 @@ function BootScreen() {
 }
 
 /** Floating controls while the message box, views and gear are hidden (Ctrl+Shift+H). */
-function ChromeReveal({ line }: { line: boolean }) {
+function ChromeReveal() {
   const readOnly = useChat((s) => s.settings.readOnly);
   return (
     // Names under the chats stay, so the buttons go above them.
-    <div className={cn("absolute left-2 z-30 flex items-center gap-1.5", line ? "bottom-10" : "bottom-2")}>
+    <div className="absolute bottom-10 left-2 z-30 flex items-center gap-1.5">
       <Button
         type="button"
         size="sm"
@@ -77,15 +75,13 @@ function LiveRegion() {
 }
 
 export default function App() {
-  const line = useOneLine();
-  useLineMarks(line);
+  useLineMarks();
   const ready = useChat((s) => s.ready);
   const skin = useResolvedSkin();
   const mode = useChat((s) => s.settings.mode);
   const focused = useChat((s) => s.settings.focused);
   const gridSlots = useChat((s) => s.settings.gridSlots);
   const chromeHidden = useChat((s) => s.settings.chromeHidden);
-  const readOnly = useChat((s) => s.settings.readOnly);
   const mentions = useChat((s) => Object.values(s.channels).reduce((sum, c) => sum + c.mentions, 0));
   // One shared message box: Single sends to its channel, the grid to the focused pane (only while it's on screen).
   const composerChannel = useChat((s) =>
@@ -205,11 +201,10 @@ export default function App() {
                 )}
               </ErrorBoundary>
               <SettingsDialog />
-              {chromeHidden ? <ChromeReveal line={line} /> : line ? <LineControls /> : null}
-              {!chromeHidden && composerChannel && (line || !readOnly) ? <MovingBox channel={composerChannel} line={line} /> : null}
+              {chromeHidden ? <ChromeReveal /> : <LineControls />}
+              {!chromeHidden && composerChannel ? <MovingBox channel={composerChannel} /> : null}
             </div>
             {chromeHidden ? null : <ConnectionBanner />}
-            {chromeHidden || line ? null : <BottomBar channel={composerChannel} />}
           </main>
           <LoginDialog />
           <QuitConfirmDialog />

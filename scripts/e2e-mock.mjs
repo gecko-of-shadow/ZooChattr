@@ -1,6 +1,8 @@
 // End-to-end run against the mock Twitch (scripts/mock-twitch.mjs) in headless Chrome.
 //
 //   npm run mock:twitch &   npm run dev:mock &   npm run e2e:mock
+//
+// E2E_MOTION=reduce runs it as on a PC whose Windows animation effects are off.
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -22,7 +24,7 @@ const chromePath = defaultChromePath();
 fs.mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: chromePath, headless: true });
-const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: process.env.E2E_MOTION === "reduce" ? "reduce" : "no-preference" });
 // Twitch's own pictures (emotes, badges) come from its image server. The run answers for it, so it needs no internet.
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 await context.route("https://static-cdn.jtvnw.net/**", (route) => route.fulfill({ contentType: "image/png", body: pixel }));
@@ -61,8 +63,6 @@ const watchWindow = () =>
   });
 /** What the window was told to do since the last time. */
 const windowTold = () => page.evaluate(() => window.__window.splice(0).join());
-/** Whether the names are under the chats, with the message box among them (else headers on top and a bottom bar: a small window). */
-const namesBelow = () => page.evaluate(() => document.documentElement.dataset.line !== undefined);
 const inSingle = async () => (await page.getByTestId("view-1").getAttribute("aria-checked")) === "true";
 /** The grid pane (0-based) showing a channel, or null. */
 const paneOf = async (name) => {
@@ -82,12 +82,6 @@ const openPickerIn = async (pane) => {
   for (const id of ids) {
     const button = page.getByTestId(id);
     if (await button.count()) {
-      const header = page.locator(".zc-head", { has: button });
-      if (!(await namesBelow()) && (await header.count())) {
-        // Beside the window's own buttons a chat's "−" and "⋯" only open while you point at its name.
-        await header.getByRole("heading").hover();
-        await page.waitForTimeout(300);
-      }
       await button.click();
       break;
     }
@@ -309,7 +303,6 @@ await step("one line under the chat: 1 2 3 4 6 9 left, then its name and the mes
   const viewport = page.viewportSize();
   const bar = await page.getByTestId("single-header").boundingBox();
   if (!bar || Math.abs(bar.y + bar.height - viewport.height) > 1) throw new Error(`the line isn't at the bottom: ${JSON.stringify(bar)}`);
-  if (await page.getByTestId("bottom-bar").count()) throw new Error("there's a bottom bar too");
   const first = await page.getByTestId("bottom-bar-left").getByTestId("view-1").boundingBox();
   const last = await page.getByTestId("bottom-bar-left").getByTestId("view-9").boundingBox();
   const middle = await page.locator(".zc-line-box").boundingBox();
@@ -454,13 +447,14 @@ await step("the emote card under the pointer is solid: no blur, no shadow", asyn
   await page.locator('.chat-row img[alt="LilZ"]').last().hover();
   const card = page.getByTestId("emote-card");
   await card.getByText("LilZ").waitFor({ timeout: 3_000 });
-  await shot("05b2-emote-card");
+  // At once: a picture that loads late moves the emote, and the card goes.
   const look = await card.evaluate((el) => {
     const { backdropFilter, backgroundColor, borderTopWidth } = getComputedStyle(el);
     return { backdropFilter, backgroundColor, borderTopWidth, shadow: /\bshadow-/.test(el.className) };
   });
   const seeThrough = /\/ 0?\.\d|rgba\(/.test(look.backgroundColor);
   if (look.backdropFilter !== "none" || seeThrough || look.shadow || look.borderTopWidth !== "1px") throw new Error(JSON.stringify(look));
+  await shot("05b2-emote-card");
   await page.mouse.move(0, 0);
   await card.waitFor({ state: "detached", timeout: 3_000 });
 });
@@ -620,7 +614,7 @@ await step("Ctrl+G, Ctrl+K, Ctrl+1, drag swap and picker replace", async () => {
 
   // The message box lies over a chat's whole line for a moment after you wrote there.
   await page.locator(".zc-line-box-wide").waitFor({ state: "detached", timeout: 3_000 });
-  const source = page.getByTestId(`grid-header-${before[0]}`).locator("[data-chat-handle]");
+  const source = page.getByTestId(`grid-header-${before[0]}`).locator(".zc-picture");
   const target = page.locator(`[data-grid-channel="${before[1]}"]`);
   const a = await source.boundingBox();
   const b = await target.boundingBox();
@@ -1033,23 +1027,97 @@ await step("a failed message you can't see is said in a toast, until its red lin
   await toast.waitFor({ state: "detached", timeout: 3_000 });
 });
 
-await step("narrow window: sending brings a stacked pane, and your message, back into view", async () => {
+await step("small windows: every chat is in view, with its name under it, and nothing scrolls", async () => {
   const size = page.viewportSize();
-  await page.setViewportSize({ width: 360, height: 640 });
-  await view(2);
-  await page.getByText("Narrow window: fewer columns").waitFor({ timeout: 3_000 });
-  await page.getByTestId("grid-canvas").evaluate((el) => (el.scrollTop = 0));
-  const input = await messageBox(page, "geckotown");
-  await input.fill("said in a narrow window");
-  await input.press("Enter");
-  const row = rowsWith("said in a narrow window").first();
-  await row.waitFor({ timeout: 3_000 });
-  await page.waitForTimeout(300);
-  const inView = await row.evaluate((el) => {
-    const box = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(box.left + 40, box.bottom - 6));
-  });
-  if (!inView) throw new Error("your own message is out of sight");
+  // The two in the middle: 820 x 620 and half a screen at a Windows text size of 149 %. The first is the smallest window at that size.
+  for (const [width, height] of [[242, 282], [360, 640], [550, 416], [640, 687], [1000, 420]]) {
+    await page.setViewportSize({ width, height });
+    for (const n of [1, 2, 3, 4, 6, 9]) {
+      await view(n);
+      await page.mouse.move(width / 2, height / 3);
+      await page.waitForTimeout(60);
+      const wrong = await page.evaluate((n) => {
+        const panes = [...document.querySelectorAll("[data-pane-index]")];
+        if (panes.length !== n) return `${panes.length} panes`;
+        const { innerWidth: w, innerHeight: h } = window;
+        let area = 0;
+        for (const pane of panes) {
+          const box = pane.getBoundingClientRect();
+          if (box.left < -1 || box.top < -1 || box.right > w + 1 || box.bottom > h + 1) return `pane ${pane.dataset.paneIndex} sticks out`;
+          const line = pane.querySelector(".zc-line").getBoundingClientRect();
+          if (Math.abs(line.bottom - box.bottom) > 1) return `the name of pane ${pane.dataset.paneIndex} isn't under it`;
+          area += box.width * box.height;
+        }
+        if (Math.abs(area / (w * h) - 1) > 0.02) return `the chats fill ${Math.round((area / (w * h)) * 100)} % of the window`;
+        const canvas = document.querySelector("[data-testid='grid-canvas']");
+        if (canvas && canvas.scrollHeight > canvas.clientHeight + 1) return "the chats scroll";
+        if (document.documentElement.scrollWidth > w) return "the page scrolls sideways";
+        const gear = document.querySelector("[data-testid='settings-gear']").getBoundingClientRect();
+        return Math.abs(gear.right - w) > 1 || Math.abs(gear.bottom - h) > 2 ? "the gear isn't in the corner" : "";
+      }, n);
+      if (wrong) throw new Error(`${n} chats in ${width}x${height}: ${wrong}`);
+    }
+  }
+  await page.setViewportSize({ width: 550, height: 416 });
+  await view(3);
+  await shot("05k-small-window");
+  // The third chat takes the whole second row.
+  const last = await page.locator('[data-pane-index="2"]').boundingBox();
+  if (last.x > 1 || last.width < 549) throw new Error(`the last chat is ${last.width}px wide at x=${last.x}`);
+  await page.setViewportSize(size);
+  await view(1);
+});
+
+await step("small windows: the message box covers the whole line while you write, and changes its width once, also with animations off", async () => {
+  const size = page.viewportSize();
+  for (const motion of ["no-preference", "reduce"]) {
+    await page.emulateMedia({ reducedMotion: motion });
+    for (const [width, n] of [[550, 2], [550, 1], [242, 2], [800, 2]]) {
+      const where = `${n} chat${n > 1 ? "s" : ""}, ${width}px, animations ${motion === "reduce" ? "off" : "on"}`;
+      await page.setViewportSize({ width, height: 416 });
+      await view(n);
+      if (n > 1) await goTo("geckotown");
+      else await openAlone("geckotown");
+      await messageBox(page, "geckotown");
+      const input = page.getByLabel("Message #geckotown");
+      await input.waitFor({ timeout: 3_000 });
+      await page.waitForTimeout(100);
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.locator(".zc-line-box:not([data-writing])").waitFor({ timeout: 3_000 });
+      await page.mouse.move(width / 2, 100);
+      // Its place at every frame, from just before the click on.
+      await page.evaluate(() => {
+        const box = document.querySelector(".zc-line-box");
+        const seen = (window.__places = []);
+        const look = () => {
+          if (window.__places !== seen) return;
+          const { left, right } = box.getBoundingClientRect();
+          const at = `${Math.round(left)}..${Math.round(right)}`;
+          if (seen.at(-1) !== at) seen.push(at);
+          requestAnimationFrame(look);
+        };
+        look();
+      });
+      const at = await input.boundingBox();
+      await page.mouse.click(at.x + Math.min(30, at.width / 2), at.y + at.height / 2);
+      await page.waitForTimeout(500);
+      await page.keyboard.type("hello there");
+      await page.waitForTimeout(300);
+      const places = await page.evaluate(() => {
+        const seen = window.__places;
+        window.__places = null;
+        return seen;
+      });
+      if (places.length !== 2) throw new Error(`${where}: the box was at ${places.join(", ")}`);
+      if (width < 720 && places[1] !== `0..${width}`) throw new Error(`${where}: the open box is at ${places[1]}`);
+      if ((await input.inputValue()) !== "hello there") throw new Error(`${where}: the box says "${await input.inputValue()}"`);
+      if (n === 2 && width === 550) await shot(`05l-small-window-writing-${motion}`);
+      await input.fill("");
+      await input.blur();
+      await page.locator(".zc-line-box-wide").waitFor({ state: "detached", timeout: 2_000 });
+    }
+  }
+  await page.emulateMedia({ reducedMotion: null });
   await page.setViewportSize(size);
   await view(1);
 });
@@ -1500,78 +1568,87 @@ await step("an older login without the follows permission asks to log in again",
   }
 });
 
-await step("small window: the name goes on top beside the window's buttons, and the message box into a bar", async () => {
+await step("small window: one line under the chat, and the window's title bar comes at the top edge", async () => {
   await page.setViewportSize({ width: 420, height: 760 });
   await openAlone("lizardlounge");
-  const name = page.getByTestId("single-header").getByRole("heading", { name: "#Lizardlounge" });
-  await name.waitFor({ timeout: 5_000 });
+  const line = await page.getByTestId("single-header").boundingBox();
+  if (Math.abs(line.y + line.height - 760) > 1 || line.height > 33) throw new Error(`the line is at ${JSON.stringify(line)}`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (overflow > 0) throw new Error(`page scrolls sideways by ${overflow}px`);
+  // All six views, and none of them under the gear.
+  await page.getByTestId("bottom-bar-left").getByRole("radiogroup").hover();
   const last = await page.getByTestId("view-9").boundingBox();
-  if (!last || last.x + last.width > 420) throw new Error("view switch is cut off");
   const gear = await page.getByTestId("settings-gear").boundingBox();
-  if (!gear || gear.x + gear.width > 420 || gear.x < last.x + last.width) throw new Error("gear is cut off or overlaps the view switch");
-  // Narrow window: the message box has a row of its own, so there's room to type.
-  const middle = await page.getByTestId("bottom-bar-middle").boundingBox();
-  if (!middle || middle.width < 380) throw new Error(`message box row is only ${middle?.width}px wide`);
-  // The window's buttons are always there, and nothing of the chat is under them.
-  const header = await page.getByTestId("single-header").boundingBox();
-  const own = await page.getByTestId("window-buttons").boundingBox();
-  if (header.y > 1 || own.y > 1 || own.x + own.width < 419) throw new Error(`header ${JSON.stringify(header)}, window buttons ${JSON.stringify(own)}`);
-  await name.hover();
-  await page.waitForTimeout(300);
-  const pickButton = await page.getByTestId("single-pick").boundingBox();
-  if (pickButton.x + pickButton.width > own.x) throw new Error("the chat's ⋯ is under the window's buttons");
-  // The free part of the header is the window's title bar.
+  if (last.x + last.width > gear.x || gear.x + gear.width > 420) throw new Error("the views and the gear don't fit");
+  await page.mouse.move(210, 300);
   await watchWindow();
-  await page.mouse.move(own.x - 60, 16);
+  await page.mouse.move(200, 4);
   await page.waitForTimeout(300);
   await page.mouse.down();
-  await page.mouse.move(own.x - 90, 20, { steps: 4 });
+  await page.mouse.move(230, 8, { steps: 4 });
   await page.mouse.up();
   const told = await windowTold();
-  if (told !== "startDragging") throw new Error(`a drag on the header told the window "${told}"`);
+  if (told !== "startDragging") throw new Error(`a drag at the top edge told the window "${told}"`);
+  await page.mouse.move(210, 300);
   await shot("08-small-window");
 });
 
-await step("small window with four chats: pictures swap them, names move the window, the corner chat's − and ⋯ wait for you", async () => {
-  await page.setViewportSize({ width: 500, height: 700 });
-  await view(4);
-  await pick(0, "geckotown");
-  await pick(1, "lizardlounge");
-  await watchWindow();
-  const orderOf = () => page.locator("[data-grid-channel]").evaluateAll((els) => els.map((el) => el.getAttribute("data-grid-channel")).join());
-  const corner = page.locator("[data-corner]");
-  const buttons = () => corner.locator(".zc-pane-buttons button").evaluateAll((els) => els.map((el) => el.offsetWidth));
-  await page.mouse.move(250, 400);
-  await page.waitForTimeout(400);
-  // At rest "−" would be right beside the window's Minimize.
-  const rest = await buttons();
-  if (rest.length !== 2 || rest.some(Boolean)) throw new Error(`the corner chat's buttons are ${rest.join()} px wide at rest`);
-  await corner.getByRole("heading").hover({ position: { x: 6, y: 9 } });
-  await page.waitForTimeout(400);
-  const there = await buttons();
-  if (there.some((width) => width < 20)) throw new Error(`the corner chat's buttons are ${there.join()} px wide while you point at its name`);
+await step("small window with nine chats: names swap them, and a chat's picker opens over all of them", async () => {
+  await page.setViewportSize({ width: 550, height: 416 });
+  await view(9);
+  for (const [i, name] of ["geckotown", "lizardlounge"].entries()) if ((await paneOf(name)) !== i) await pick(i, name);
   await shot("08b-small-window-grid");
+  const from = await page.getByTestId("grid-header-geckotown").locator(".zc-picture").boundingBox();
+  const to = await page.locator('[data-grid-channel="lizardlounge"]').boundingBox();
+  await page.mouse.move(from.x + 6, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + 30, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  if ((await paneOf("geckotown")) !== 1 || (await paneOf("lizardlounge")) !== 0) throw new Error("the chats didn't swap");
+  await openPickerIn(1);
+  const picker = await page.getByTestId("channel-picker").boundingBox();
+  if (picker.width < 549 || picker.height < 380) throw new Error(`the picker is ${picker.width}x${picker.height}`);
+  await shot("08c-small-window-picker");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("channel-picker").waitFor({ state: "detached", timeout: 3_000 });
+  // No room for "−" there: it is in the menu of the chat's name.
+  await page.getByTestId("grid-header-geckotown").locator(".zc-picture").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Clear this pane" }).click();
+  await page.getByTestId("pane-empty-1").waitFor({ timeout: 3_000 });
+});
 
-  const drag = async (what, to) => {
-    const from = await what.boundingBox();
-    await page.mouse.move(from.x + 6, from.y + from.height / 2);
-    await page.waitForTimeout(300);
-    await page.mouse.down();
-    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
-    await page.mouse.up();
-    await page.waitForTimeout(300);
-  };
-  const first = page.getByTestId("grid-header-geckotown");
-  const other = await page.locator('[data-grid-channel="lizardlounge"]').boundingBox();
-  const before = await orderOf();
-  await drag(first.getByRole("heading"), other);
-  let told = await windowTold();
-  if (told !== "startDragging" || (await orderOf()) !== before) throw new Error(`dragging a name told the window "${told}", and the chats are ${await orderOf()}`);
-  await drag(first.locator("[data-chat-handle]"), other);
-  told = await windowTold();
-  if (told || (await paneOf("geckotown")) !== 1 || (await paneOf("lizardlounge")) !== 0) throw new Error(`dragging a picture told the window "${told}", and the chats are ${await orderOf()}`);
+await step("small window without the channel check: a press on another chat's button counts while you write", async () => {
+  // The box and the caret come along at the press. The open box must not lie over the button then.
+  const own = await browser.newContext({ viewport: { width: 550, height: 416 }, reducedMotion: process.env.E2E_MOTION === "reduce" ? "reduce" : "no-preference" });
+  try {
+    const session = await page.evaluate(() => sessionStorage.getItem("zoochattr.session"));
+    const app = await own.newPage();
+    await app.addInitScript((session) => {
+      sessionStorage.setItem("zoochattr.session", session);
+      const names = ["geckotown", "lizardlounge", "penguinpond", "turtlebay"];
+      localStorage.setItem("zoochattr.settings", JSON.stringify({ channels: names, gridChannels: names, gridSlots: 4, mode: "grid", focused: "geckotown", confirmChannelSwitch: false }));
+    }, session);
+    await app.goto(url);
+    const input = app.locator("[data-composer]");
+    await input.click({ timeout: 10_000 });
+    await app.locator(".zc-line-box-wide").waitFor({ timeout: 2_000 });
+    const button = await app.getByTestId("pane-pick-3").boundingBox();
+    await app.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await app.mouse.down();
+    await app.waitForTimeout(150);
+    await app.mouse.up();
+    await app.getByTestId("channel-picker").waitFor({ timeout: 2_000 });
+    await app.keyboard.press("Escape");
+    // The view numbers open under the pointer, and the message box over them.
+    await app.getByTestId("bottom-bar-left").getByRole("radiogroup").hover();
+    await app.keyboard.press("Control+3");
+    await app.locator(".zc-line-box-wide").waitFor({ timeout: 2_000 });
+    const top = await app.evaluate(() => document.elementFromPoint(60, innerHeight - 14)?.closest(".zc-line-box") !== null);
+    if (!top) throw new Error("the view numbers lie over the message box");
+  } finally {
+    await own.close();
+  }
 });
 
 await step("an open chat lets go of lines that left its buffer", async () => {
@@ -1598,22 +1675,28 @@ await step("an open chat lets go of lines that left its buffer", async () => {
     await mockPost("/__burst?channel=geckotown&n=900");
     await newest(900);
     await app.waitForTimeout(500);
-    // React holds on to the previous screen until the next change. When all 900 lines came in one go, that is the whole
-    // old buffer, so one more line has to follow before counting.
-    const lastLine = await app.locator(".chat-row").last().textContent();
-    await mockPost("/__burst?channel=geckotown&n=1");
-    await app.waitForFunction((before) => [...document.querySelectorAll(".chat-row")].at(-1)?.textContent !== before, lastLine, { timeout: 10_000 });
-    await app.waitForTimeout(500);
-    // Collects garbage first, then finds every object that is still in memory.
     const cdp = await own.newCDPSession(app);
     const { result: proto } = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" });
-    const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
-    const { result } = await cdp.send("Runtime.callFunctionOn", {
-      objectId: objects.objectId,
-      functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'twitchEmotes') && Object.hasOwn(o, 'badges')).length; }",
-      returnByValue: true,
-    });
-    if (result.value < 400 || result.value > 600) throw new Error(`${result.value} lines in memory for a buffer of 400`);
+    let held = 0;
+    // React holds on to the previous screen until the next change, and now and then for one more. When all 900 lines came
+    // in one go, that is the whole old buffer. So one more line follows before each count. Lines that leak stay in every count.
+    for (let i = 0; i < 4; i++) {
+      const lastLine = await app.locator(".chat-row").last().textContent();
+      await mockPost("/__burst?channel=geckotown&n=1");
+      await app.waitForFunction((before) => [...document.querySelectorAll(".chat-row")].at(-1)?.textContent !== before, lastLine, { timeout: 10_000 });
+      await app.waitForTimeout(500);
+      // Collects garbage first, then finds every object that is still in memory.
+      const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: proto.objectId });
+      const { result } = await cdp.send("Runtime.callFunctionOn", {
+        objectId: objects.objectId,
+        functionDeclaration: "function () { return this.filter((o) => Object.hasOwn(o, 'twitchEmotes') && Object.hasOwn(o, 'badges')).length; }",
+        returnByValue: true,
+      });
+      await cdp.send("Runtime.releaseObject", { objectId: objects.objectId });
+      held = result.value;
+      if (held >= 400 && held <= 600) break;
+    }
+    if (held < 400 || held > 600) throw new Error(`${held} lines in memory for a buffer of 400`);
   } finally {
     await own.close();
   }

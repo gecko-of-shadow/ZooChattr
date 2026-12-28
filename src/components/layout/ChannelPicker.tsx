@@ -295,7 +295,7 @@ export function ChannelPicker({ pane, label }: { pane: PaneTarget; label: string
       role="region"
       aria-label={label}
       data-testid="channel-picker"
-      className="absolute inset-0 z-10 flex min-h-0 flex-col bg-background"
+      className="zc-picker absolute inset-0 z-10 flex min-h-0 flex-col bg-background"
       onKeyDown={onKeyDown}
     >
       <div className="zc-corner-row flex shrink-0 items-center gap-1.5 border-b border-border bg-surface px-1.5 py-1.5">

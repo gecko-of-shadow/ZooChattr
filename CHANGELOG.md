@@ -2,6 +2,20 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [0.8.1] - 2026-12-27
+
+### Changed
+
+- The new look is there at every window size: each chat's name and the message box are in one line under the chat. Small windows no longer switch to the old look with the names on top.
+- Every open chat stays in view. When the window gets narrow, the chats go into fewer columns, the rows fill the window, and the last chat takes the rest of its row. Nothing scrolls, also not with 9 chats.
+- While you write in a narrow window, the message box covers the whole line.
+- The chat you're in stands out more: a thicker frame and a stronger color in its line.
+- Where a chat is too narrow for its − button, its menu has "Clear this pane" (right-click the name). With text to speech on, "Read this chat aloud" is there too.
+
+### Fixed
+
+- The message box no longer jumps between two widths when animation effects are off in Windows. It changes its width once.
+
 ## [0.8.0] - 2026-12-27
 
 ### Changed
@@ -235,6 +249,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - The unused `next-themes` dependency.
 - `export` on helpers that were only used in their own file (spell ranking data, grid-slot sanitizers, color hashing, history boundary prefix, fuzzy score and similar).
 
+[0.8.1]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.15...v0.8.0
 [0.7.15]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.14...v0.7.15
 [0.7.14]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.13...v0.7.14

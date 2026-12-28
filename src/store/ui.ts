@@ -35,6 +35,8 @@ interface UiState {
   emoteStatusFor: string | null;
   /** The pane whose channel picker is open: a grid pane's index, or "single" for view 1. One at a time. */
   pickerPane: PaneTarget | null;
+  /** Height of the area the grid's chats share (GridView measures it). A notice under them takes some of the window's. */
+  gridHeight: number;
 }
 
 /** A pane the channel picker loads into: grid pane `index` (0-based), or the one pane of view 1. */
@@ -67,6 +69,7 @@ export const useUi = create<UiState>(() => ({
   replyTo: null,
   emoteStatusFor: null,
   pickerPane: null,
+  gridHeight: typeof window === "undefined" ? 800 : window.innerHeight,
 }));
 
 /** Opens the channel picker inside a pane (closes any other pane's picker). */
