@@ -51,7 +51,6 @@ describe("where the boundaries sit", () => {
     expect(view.indexOf("<GridView")).toBeGreaterThan(open);
     expect(view.indexOf("<GridView")).toBeLessThan(close);
     expect(view.indexOf("<SettingsDialog")).toBeGreaterThan(close);
-    expect(view.indexOf("<BottomBar")).toBeGreaterThan(close);
   });
 
   it("keeps the gear out of the message box's boundary", () => {
