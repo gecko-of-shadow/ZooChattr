@@ -12,7 +12,7 @@ About & data can save a JSON backup of preferences, favourites, and the channel 
 ## How to get to it (user POV)
 
 - Gear → About & data.
-- Choose "Back up". The file dialog saves `zoochattr-settings-<date>.json`.
+- Choose "Back up". It saves `zoochattr-settings-<date>.json` in the Downloads folder without a dialog.
 - Choose "Restore…" and pick a file.
 - Choose "Reset…", then "Really reset?" to confirm.
 
@@ -21,17 +21,18 @@ About & data can save a JSON backup of preferences, favourites, and the channel 
 Preconditions:
 
 - Desktop doctor and `geckotown` joined, so the backup has a channel to prove.
-- The file dialog is an OS dialog. This harness cannot click a native save dialog. Do not call a test-only export function.
+- A theme other than the default, so that the reset shows: run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Appearance"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Dark: Neutral grey"`.
 
-- **See the actions.** Open Settings → "About & data". The buttons "Back up", "Restore…", and "Reset…" are visible. Screenshot `--out backup/panel.png`.
-- **Reset confirm.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-reset`. The button label becomes "Really reset?". Click it again. The toast says settings were reset and that channels and login stay. `side-effect` still lists `geckotown` in `channels`, and `"skin": "crested"`. A theme you had changed is back to Crested gecko. Screenshot `--out backup/reset.png`.
-- **Backup file.** Choosing "Back up" opens a native save dialog. If you cannot complete that dialog from the harness, stop and report the dialog as not driven. Do not invent a backup file by copying `settings.json` and calling it the backup. A completed dialog's file must contain `channels` and must not contain `accessToken`.
-- **Restore.** "Restore…" opens a native file picker (`accept` json). Same rule: if the picker is not completed by a user action the harness performed, the restore step is not passed.
+- **See the actions.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "About & data"`. The buttons "Back up", "Restore…", and "Reset…" are visible. Screenshot `--out backup/panel.png`.
+- **Back up.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Back up"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Backup saved"`. The harness sends the file to `downloads/` in the evidence directory. It contains `"skin": "dark"` and `geckotown`, and no `accessToken`.
+- **Reset confirm.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-reset`. The button label becomes "Really reset?". Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-reset` again and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Settings reset"`. The toast says that channels and login stay. `side-effect` still lists `geckotown` in `channels`, and `"skin": "crested"`. Screenshot `--out backup/reset.png`.
+- **Restore.** Do not click "Restore…". It opens a native file picker, which this harness cannot drive and which stays open on the owner's desktop. Report restore as not driven. Do not call a test-only function instead.
 
 ## Gotchas
 
 - Reset asks twice. One click only arms "Really reset?" and does not change settings.
-- Reset keeps `channels` and the login. It does not return the window to "Nothing in the zoo yet". The hint on the row says "Keeps your channels and login."
+- Reset keeps `channels`, the panes and the login. It does not empty the window. The hint on the row says "Keeps your channels and login."
 - Do this after you have copied any `settings.json` you still need. Cleanup deletes the data directory anyway.
-- The on-disk `settings.json` is the live file. The backup is a separate download the user names. They are not the same path.
+- The on-disk `settings.json` is the live file. The backup is a separate download. They are not the same path. Do not copy `settings.json` and call it the backup.
+- On Linux the harness cannot say where the download goes. It lands where the webview puts it.
 - Login survives reset. `side-effect` still must not contain a token. The status can stay "Connected · geckotester".

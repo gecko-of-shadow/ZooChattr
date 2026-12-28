@@ -1,17 +1,25 @@
-BUTTON  #geckotown, in the grid
-BUTTON  Hide #geckotown from the grid
-BUTTON  Add a channel
-SPAN status Connected · anonymous
-BUTTON radio 1 chat (single). Ctrl+G switches; Esc returns to the grid.
-BUTTON radio 2 chats side by side
-BUTTON radio 3 chats in a row
-BUTTON radio 4 chats, 2 by 2
-BUTTON radio 6 chats, 3 by 2
-BUTTON radio 9 chats, 3 by 3
-BUTTON  Settings
-H2  #geckotown
-BUTTON  Options for #geckotown
-BUTTON  Hide #geckotown from the grid
-BUTTON  Reply to TokayTom
-BUTTON  TokayTom
-BUTTON  Log in with Twitch
+- main:
+  - region "#geckotown chat (focused)":
+    - heading "#geckotown" [level=2]
+    - button "Clear this pane (#geckotown stays in the channel picker)"
+    - 'button "Pick a channel for this pane (now #geckotown)"'
+    - button "Log in to chat"
+    - log:
+      - button "Reply to TokayTom"
+      - time: 19:34
+      - img "VIP"
+      - button "TokayTom"
+      - text: ":welcome to #geckotown, grab a warm rock"
+  - button "Pick a channel"
+  - button "Pick a channel"
+  - button "Pick a channel"
+  - 'radiogroup "View: how many chats"':
+    - radio "4 chats, 2 by 2" [checked]: "4"
+  - button "Settings"
+  - status "Connected · anonymous"
+- region "Notifications alt+T"
+- text: ZooChattr
+- group "Window":
+  - button "Minimize"
+  - button "Maximize"
+  - button "Close"

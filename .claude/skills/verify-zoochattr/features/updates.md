@@ -6,7 +6,7 @@ ZooChattr checks GitHub for a newer portable build on launch and every few hours
 
 - `update-check` runs Check now and shows the result.
 - `update-auto` saves the automatic-check switch.
-- `update-install` is not in the page until GitHub reports a newer build. Its label is `Install` plus the tag (for example `Install v0.6.1`), test id `install-update`. It is not pressed during verification.
+- `update-install` is not in the page until GitHub reports a newer build. Its label is `Install` plus the tag of that release, test id `install-update`. It is not pressed during verification.
 
 ## How to get to it (user POV)
 
@@ -20,8 +20,8 @@ Preconditions:
 
 - Desktop doctor, `ZOOCHATTR_VERIFY=1` (what `launch` sets). Verify mode does not contact GitHub. A normal launch outside this harness still checks GitHub when auto-check is on.
 
-- **Open.** Settings → "About & data". The version text matches `package.json` (0.6.0 on this branch unless the file changed). Screenshot `--out updates/about.png`.
-- **Check.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid check-updates`. The status text is "Update checks are off in verify mode. GitHub was not contacted." There is no `install-update` button. Screenshot `--out updates/result.png`. On Linux, `network-github.json` has `"evidence": true` and `"contacted": false`, with `remotes` and `remote_count` for the sockets this run owned. A status that says GitHub could not be reached means the guard failed. On Windows, `githubTouch` sets `"evidence": false` and `"contacted": null`. That file does not prove GitHub was skipped: Windows has no `/proc/<pid>/fd` or `/proc/net/tcp`, so the harness cannot tell which process owns a connection. An empty `remotes` list there would look like a pass even after a real request. Use the status text and `verify-guard.txt` (`updates=skipped`) on Windows.
+- **Open.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "About & data"`. The version text matches `package.json`. Screenshot `--out updates/about.png`.
+- **Check.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid check-updates` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Update checks are off in verify mode. GitHub was not contacted."`. There is no `install-update` button. Screenshot `--out updates/result.png`. On Linux, `network-github.json` has `"evidence": true` and `"contacted": false`, with `remotes` and `remote_count` for the sockets this run owned. A status that says GitHub could not be reached means the guard failed. On Windows, `githubTouch` sets `"evidence": false` and `"contacted": null`. That file does not prove GitHub was skipped: Windows has no `/proc/<pid>/fd` or `/proc/net/tcp`, so the harness cannot tell which process owns a connection. An empty `remotes` list there would look like a pass even after a real request. Use the status text and `verify-guard.txt` (`updates=skipped`) on Windows.
 - **Do not install.** Installing replaces the exe. Verify mode refuses the download in the shell as well (`Updates are off in verify mode. Nothing was downloaded.`).
 
 ## Gotchas

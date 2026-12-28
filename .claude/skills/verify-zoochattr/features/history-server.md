@@ -22,11 +22,13 @@ Preconditions:
 - Desktop doctor. Join `geckotown` first so the status can name a channel.
 - Use the mock address. Do not point this at a real logger unless you intend to use a real read token, and do not copy that token into the evidence directory.
 
-- **Open.** Settings, "Account & history". The address field's label is "History server address". The token field's label is "History server read token".
+- **Open.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid settings-gear` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Account & history"`. The address field's label is "History server address". The token field's label is "History server read token".
 - **Save the mock.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "History server address" --value "http://127.0.0.1:17423"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "History server read token" --value "mock-read-token"` then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid history-server-save`.
-- **Status.** Wait for test id `history-server-status`. On a fresh mock the text is "Connected, but the logger doesn't record #geckotown" (the mock has not been given lines through a user action). Screenshot `--out history/status.png`. That sentence is the pass for "the server answered". It is not a pass for "missed chat was filled in".
+- **Status.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Connected, but the logger doesn't record #geckotown"` (test id `history-server-status`; the mock has not been given lines through a user action). Screenshot `--out history/status.png`. That sentence is the pass for "the server answered". It is not a pass for "missed chat was filled in".
 - **Token not in settings.** `side-effect` shows `"historyServer": "http://127.0.0.1:17423"` and does not contain `mock-read-token`. The token field's placeholder becomes "Saved. Paste a new token to replace it".
-- **Bad token.** Fill the token `nope` and Save. The status says the server turned down that token. Put `mock-read-token` back if later recipes need it.
+- **Bad token.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "History server read token" --value nope`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid history-server-save` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "The history server turned down that token."`.
+- **Remove the token.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --role button --name "Remove token"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "Read token removed."`. Save `mock-read-token` again if later recipes need it.
+- **Bad address.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "History server address" --value "http://logger.example"`, `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser click --testid history-server-save` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --text "That isn't an https:// address."`. `historyServer` in `side-effect` is still the mock's.
 
 ## Gotchas
 

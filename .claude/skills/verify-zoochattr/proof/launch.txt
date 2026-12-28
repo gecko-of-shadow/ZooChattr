@@ -1,14 +1,9 @@
-[2026-10-28T08:43:23.721Z] daemon listening on 127.0.0.1:44541
-[2026-10-28T08:43:23.724Z] started mock pid 16997: /exec-daemon/node /workspace/scripts/mock-twitch.mjs
-[2026-10-28T08:43:23.978Z] mock HTTP is accepting connections on 17423 (GET / is 404; that is enough)
-[2026-10-28T08:43:23.978Z] debug shell present: /workspace/src-tauri/target/debug/zoochattr
-[2026-10-28T08:43:23.979Z] started vite pid 17005: /exec-daemon/node /workspace/node_modules/vite/bin/vite.js --mode mock --port 17420 --host 127.0.0.1 --strictPort
-[2026-10-28T08:43:24.306Z] started tauri-driver pid 17028: /usr/local/cargo/bin/tauri-driver --port 4444 --native-port 4445 --native-driver /usr/bin/WebKitWebDriver
-[2026-10-28T08:43:24.557Z] creating tauri-driver session for /workspace/src-tauri/target/debug/zoochattr
-[2026-10-28T08:43:24.711Z] webdriver session 49fadb88-08af-408b-95c9-9e851014ac33
-[2026-10-28T08:43:25.546Z] webview location http://127.0.0.1:17420/
-[2026-10-28T08:43:26.045Z] saved X11 window grab /workspace/verification-evidence/20261028-084323-9vad/launch-window.png (window 27262979, 1180px wide)
-[2026-10-28T08:43:26.086Z] saved page screenshot /workspace/verification-evidence/20261028-084323-9vad/launch-page.png
-[2026-10-28T08:43:26.086Z] verify guard ok
-[2026-10-28T08:43:28.100Z] ready surface=desktop drive=tauri-driver
-[2026-10-28T08:43:49.672Z] shutdown
+[2026-12-28T01:34:20.238Z] daemon listening on 127.0.0.1:63207
+[2026-12-28T01:34:20.381Z] started mock pid 29120: <node>\node.exe <repo>\scripts\mock-twitch.mjs
+[2026-12-28T01:34:20.660Z] mock HTTP is accepting connections on 17423 (GET / is 404; that is enough)
+[2026-12-28T01:34:20.675Z] started tauri pid 37984: <node>\node.exe <repo>\node_modules\@tauri-apps\cli\tauri.js dev --config src-tauri\tauri.mock.conf.json
+[2026-12-28T01:34:26.720Z] attached to WebView2 page http://127.0.0.1:17420/
+[2026-12-28T01:34:27.006Z] saved page screenshot <repo>\verification-evidence\20261227-193420-uryr\launch-page.png
+[2026-12-28T01:34:27.008Z] verify guard ok
+[2026-12-28T01:34:31.094Z] left other ZooChattr processes alone: 21928
+[2026-12-28T01:34:31.097Z] ready surface=desktop drive=webview-cdp

@@ -62,7 +62,8 @@ function removeRuntime(dir) {
   if (!isInsideRoot(real, root)) {
     throw new Error(`Refusing to delete ${dir} (resolves to ${real}). It is not inside ${root}.`);
   }
-  fs.rmSync(real, { recursive: true, force: true });
+  // On Windows WebView2 holds its files for a moment after the window is gone.
+  fs.rmSync(real, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 
 function readPointer() {
@@ -117,9 +118,13 @@ function waitPort(port, timeoutMs) {
   });
 }
 
-async function httpOk(url, timeoutMs) {
+/** Waits for `url`. With `child`, gives up as soon as that process (which should start it) has ended. */
+async function httpOk(url, timeoutMs, child) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    if (child && child.exitCode !== null) {
+      throw new Error(`${url} never answered: the process that starts it ended with code ${child.exitCode}. Read the logs folder in the run directory.`);
+    }
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
       if (res.status < 500) return res.status;
@@ -177,10 +182,32 @@ function parseFlags(argv) {
   return flags;
 }
 
-function descendants(pid) {
-  if (process.platform === "win32") return [];
-  const found = [];
+/** Windows: pid -> { pid, ppid, started, exe } for every process. */
+function windowsProcesses() {
+  const script =
+    "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.Ticks, $_.Name }";
+  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true });
+  const found = new Map();
+  for (const line of out.split(/\r?\n/)) {
+    const match = /^(\d+),(\d+),(\d*),(.+)$/.exec(line);
+    if (match) found.set(Number(match[1]), { pid: Number(match[1]), ppid: Number(match[2]), started: Number(match[3]), exe: match[4] });
+  }
+  return found;
+}
+
+/** pid -> the processes it started, for every process on this computer. */
+function processTree() {
   const childrenOf = new Map();
+  if (process.platform === "win32") {
+    const all = windowsProcesses();
+    for (const { pid, ppid, started } of all.values()) {
+      // Windows uses process ids again. A "child" that is older than its parent belongs to somebody else.
+      const parent = all.get(ppid);
+      if (!parent || pid === ppid || parent.started > started) continue;
+      childrenOf.set(ppid, [...(childrenOf.get(ppid) ?? []), pid]);
+    }
+    return childrenOf;
+  }
   for (const entry of fs.readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     let text = "";
@@ -197,6 +224,11 @@ function descendants(pid) {
     if (!childrenOf.has(ppid)) childrenOf.set(ppid, []);
     childrenOf.get(ppid).push(child);
   }
+  return childrenOf;
+}
+
+function descendants(pid, childrenOf = processTree()) {
+  const found = [];
   const stack = [...(childrenOf.get(pid) ?? [])];
   while (stack.length) {
     const current = stack.pop();
@@ -208,6 +240,15 @@ function descendants(pid) {
 
 function killPidTree(pid) {
   if (!pid || !alive(pid)) return;
+  if (process.platform === "win32") {
+    // taskkill finds the children through their parent, so nothing may end the parent first.
+    try {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } catch {
+      // already gone
+    }
+    return;
+  }
   const kids = descendants(pid);
   for (const child of kids.reverse()) {
     try {
@@ -221,8 +262,20 @@ function killPidTree(pid) {
   } catch {
     // already gone
   }
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+}
+
+/**
+ * A login on the mock outlives the data folder: Windows keeps it in Credential Manager, and the next launch would not
+ * start logged out. These names belong to verify runs only (src-tauri/src/verify.rs).
+ */
+function forgetVerifyLogin() {
+  if (process.platform !== "win32") return;
+  for (const account of ["twitch-session", "history-token", "tts-google-key"]) {
+    try {
+      execFileSync("cmdkey", [`/delete:${account}.ZooChattr-verify`], { stdio: "ignore", windowsHide: true });
+    } catch {
+      // nothing saved
+    }
   }
 }
 
@@ -242,6 +295,8 @@ function spawnLogged(rt, name, cmd, args, env) {
     env,
     stdio: ["ignore", fd, fd],
     detached: false,
+    // The daemon has no console, so without this each of these opens one on the desktop.
+    windowsHide: true,
   });
   child.on("error", (err) => logLine(rt, `${name} failed to start: ${err.message}`));
   logLine(rt, `started ${name} pid ${child.pid}: ${cmd} ${args.join(" ")}`);
@@ -392,11 +447,8 @@ function childEnv(rt) {
     env.TAURI_WEBVIEW_AUTOMATION = "true";
   }
   if (process.platform === "win32") {
-    const port = 9222;
-    const extra = `--remote-debugging-port=${port}`;
-    const existing = env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS || "";
-    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = existing.includes("remote-debugging-port") ? existing : `${existing} ${extra}`.trim();
-    rt.cdpPort = port;
+    rt.cdpPort = 9222;
+    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${rt.cdpPort} --mute-audio`;
   }
   return env;
 }
@@ -411,6 +463,7 @@ async function boot(rt) {
   if (!useBrowser && process.platform === "win32") ports.push(9222);
   await ensurePorts(ports);
 
+  if (!useBrowser) forgetVerifyLogin();
   const env = childEnv(rt);
   spawnLogged(rt, "mock", process.execPath, [path.join(REPO, "scripts", "mock-twitch.mjs")], env);
   await waitPort(17423, 20_000);
@@ -423,10 +476,12 @@ async function boot(rt) {
     await startStandInBrowser(rt);
   } else if (process.platform === "win32") {
     rt.drive = "webview-cdp";
-    const npm = "npm.cmd";
-    spawnLogged(rt, "tauri", npm, ["run", "tauri:mock"], env);
-    await httpOk(rt.url, 180_000);
-    await httpOk(`http://127.0.0.1:${rt.cdpPort}/json/version`, 180_000);
+    // What `npm run tauri:mock` runs. Node refuses to start npm.cmd itself without a shell.
+    const cli = path.join(REPO, "node_modules", "@tauri-apps", "cli", "tauri.js");
+    const tauri = spawnLogged(rt, "tauri", process.execPath, [cli, "dev", "--config", path.join("src-tauri", "tauri.mock.conf.json")], env);
+    await httpOk(rt.url, 60_000, tauri);
+    // The window opens after the shell is compiled. The first time that takes minutes.
+    await httpOk(`http://127.0.0.1:${rt.cdpPort}/json/version`, 600_000, tauri);
     await startCdp(rt);
   } else {
     rt.drive = "tauri-driver";
@@ -452,7 +507,7 @@ async function boot(rt) {
     if (sessionError) throw sessionError;
   }
 
-  await waitForHeading(rt, "Nothing in the zoo yet", 90_000);
+  await waitForEmptyPanes(rt, 90_000);
   if (process.platform === "linux" && rt.surface === "desktop") {
     const shot = path.join(rt.evidenceDir, "launch-window.png");
     const found = grabZooWindow(shot);
@@ -485,8 +540,7 @@ async function ensureDebugBinary(rt, env) {
     return;
   }
   logLine(rt, "debug shell missing; compiling with npm run tauri:mock");
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const child = spawnLogged(rt, "compile", npm, ["run", "tauri:mock"], env);
+  const child = spawnLogged(rt, "compile", "npm", ["run", "tauri:mock"], env);
   const start = Date.now();
   while (!fs.existsSync(bin)) {
     if (Date.now() - start > 600_000) throw new Error("tauri:mock did not produce src-tauri/target/debug/zoochattr within 10 minutes");
@@ -500,6 +554,38 @@ async function ensureDebugBinary(rt, env) {
   if (!(await portFree(17420))) throw new Error("port 17420 still taken after stopping the compile launch");
 }
 
+/**
+ * Two things must not leave a run: pages the app opens (the login page, "Open on twitch.tv") would pop up in the owner's
+ * browser, and the public missed-chat service would fill in real people's chat when a real channel has a made-up name.
+ * The page gets an ordinary answer to both.
+ */
+async function keepInside(rt) {
+  const opener = "http://ipc.localhost/plugin";
+  const session = await rt.page.context().newCDPSession(rt.page);
+  const headers = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Expose-Headers": "*",
+    "Content-Type": "application/json",
+    "Tauri-Response": "ok",
+  };
+  session.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const link = request.url.startsWith(opener);
+    if (link && request.method === "POST") logLine(rt, `link not opened: ${request.postData}`);
+    session
+      .send("Fetch.fulfillRequest", {
+        requestId,
+        responseCode: 200,
+        responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
+        body: Buffer.from(link ? "null" : '{"messages":[],"error":null,"error_code":null}').toString("base64"),
+      })
+      .catch(() => {});
+  });
+  await session.send("Fetch.enable", {
+    patterns: [{ urlPattern: `${opener}*opener*` }, { urlPattern: "https://recent-messages.robotty.de/*" }],
+  });
+}
+
 async function startStandInBrowser(rt) {
   const { chromium } = await import("playwright-core");
   const executablePath = chromePath();
@@ -509,9 +595,10 @@ async function startStandInBrowser(rt) {
     executablePath,
     headless: true,
     viewport: { width: 1280, height: 800 },
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--mute-audio"],
   });
   rt.page = rt.browser.pages()[0] || (await rt.browser.newPage());
+  await keepInside(rt);
   await rt.page.goto(rt.url, { waitUntil: "domcontentloaded" });
   logLine(rt, "STAND-IN: Chrome loaded the Vite page. This is not the Tauri webview and does not write settings.json.");
 }
@@ -519,9 +606,16 @@ async function startStandInBrowser(rt) {
 async function startCdp(rt) {
   const { chromium } = await import("playwright-core");
   rt.browser = await chromium.connectOverCDP(`http://127.0.0.1:${rt.cdpPort}`);
-  const pages = rt.browser.contexts().flatMap((context) => context.pages());
-  rt.page = pages.find((page) => page.url().includes("17420")) || pages[0];
-  if (!rt.page) throw new Error("WebView2 remote debugging is up but no page is attached");
+  const start = Date.now();
+  while (!rt.page) {
+    // Debugging answers a moment before the window has loaded its page.
+    rt.page = rt.browser.contexts().flatMap((context) => context.pages()).find((page) => page.url().startsWith(rt.url));
+    if (rt.page) break;
+    if (Date.now() - start > 30_000) throw new Error(`WebView2 remote debugging is up but no page shows ${rt.url}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  await keepInside(rt);
+  rt.downloads = await rt.browser.newBrowserCDPSession();
   logLine(rt, `attached to WebView2 page ${rt.page.url()}`);
 }
 
@@ -601,23 +695,34 @@ async function evalInPage(rt, expression, args = []) {
   return result.value;
 }
 
-async function waitForHeading(rt, name, timeoutMs) {
+/** Which panes are empty (their button "Pick a channel" shows) and which chats are open. */
+async function readPanes(rt) {
+  return evalInPage(rt, () => {
+    const shown = (el) => el.getBoundingClientRect().width > 0;
+    const all = (selector) => [...document.querySelectorAll(selector)].filter(shown);
+    return {
+      empty: all('[data-testid^="pane-empty-"]').length,
+      chats: all("[data-grid-channel], [data-single-header]").map((el) => el.getAttribute("data-grid-channel") || el.getAttribute("data-single-header")),
+    };
+  });
+}
+
+/** An empty app has no heading. It shows only panes to pick a channel for, and only once the settings are loaded. */
+async function waitForEmptyPanes(rt, timeoutMs) {
   const start = Date.now();
   let last = "";
   while (Date.now() - start < timeoutMs) {
     try {
-      last = await evalInPage(rt, function findHeading(expected) {
-        const heading = [...document.querySelectorAll("h1")].map((el) => el.textContent.trim()).find(Boolean) || "";
-        const boot = document.body?.innerText?.slice(0, 200) || "";
-        return heading || boot;
-      }, name);
-      if (String(last).includes(name)) return;
+      const panes = await readPanes(rt);
+      if (panes.chats.length) throw new Error(`chats are open: ${panes.chats.join(", ")}`);
+      if (panes.empty) return;
+      last = (await pageText(rt)).slice(0, 200);
     } catch (err) {
       last = String(err.message || err);
     }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error(`UI not usable yet. Waited ${timeoutMs}ms for heading "${name}". Last seen: ${String(last).slice(0, 400)}`);
+  throw new Error(`UI not usable yet. Waited ${timeoutMs}ms for empty panes ("Pick a channel"). Last seen: ${last.slice(0, 400)}`);
 }
 
 function xWindowId() {
@@ -737,7 +842,8 @@ const FIND_SCRIPT = `function(spec) {
     const box = el.getBoundingClientRect();
     return box.width > 0 && box.height > 0;
   });
-  const chosen = visible.length ? visible : matches;
+  let chosen = visible.length ? visible : matches;
+  if (spec.nth) chosen = [chosen.at(spec.nth > 0 ? spec.nth - 1 : spec.nth)].filter(Boolean);
   if (chosen.length !== 1) return { count: chosen.length };
   chosen[0].setAttribute("data-verify-target", "1");
   return { count: 1, name: accName(chosen[0]), role: implicitRole(chosen[0]) };
@@ -780,6 +886,11 @@ function playwrightLocator(page, spec) {
 async function locatePlaywright(rt, spec) {
   const locator = playwrightLocator(rt.page, spec);
   const count = await locator.count();
+  if (spec.nth) {
+    const index = spec.nth > 0 ? spec.nth - 1 : count + spec.nth;
+    if (index < 0 || index >= count) throw new Error(`no match ${spec.nth} for ${JSON.stringify(spec)}, found ${count}`);
+    return { locator: locator.nth(index) };
+  }
   if (count !== 1) throw new Error(`expected 1 match for ${JSON.stringify(spec)}, found ${count}`);
   return { locator };
 }
@@ -794,15 +905,36 @@ function specFrom(body) {
     id: body.id,
     attr: body.attr,
     text: body.text,
+    nth: body.nth ? Number(body.nth) : undefined,
   };
+}
+
+/** Moves the pointer there first, as a person does: a line's Reply arrow takes clicks only while the pointer is on its line. */
+async function pointAt(locator, timeout) {
+  await locator.waitFor({ state: "visible", timeout });
+  await locator.hover({ force: true, timeout });
+}
+
+/**
+ * "Back up" saves its file without asking, by default in the owner's Downloads folder. Said before each click, because
+ * any other script that attaches to the debugging port changes it back.
+ */
+async function keepDownloads(rt) {
+  if (!rt.downloads) return;
+  const downloadPath = path.join(rt.evidenceDir, "downloads");
+  fs.mkdirSync(downloadPath, { recursive: true });
+  await rt.downloads.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath });
 }
 
 async function doClick(rt, body) {
   const spec = specFrom(body);
   const button = body.button === "right" ? "right" : "left";
   if (rt.page) {
+    await keepDownloads(rt);
     const { locator } = await locatePlaywright(rt, spec);
-    await locator.click({ button, timeout: Number(body.timeout || 10_000) });
+    const timeout = Number(body.timeout || 10_000);
+    await pointAt(locator, timeout);
+    await locator.click({ button, timeout });
     return { ok: true };
   }
   const { elementId } = await locateWebdriver(rt, spec);
@@ -832,7 +964,7 @@ async function doHover(rt, body) {
   const spec = specFrom(body);
   if (rt.page) {
     const { locator } = await locatePlaywright(rt, spec);
-    await locator.hover({ timeout: Number(body.timeout || 10_000) });
+    await pointAt(locator, Number(body.timeout || 10_000));
     return { ok: true };
   }
   const { elementId } = await locateWebdriver(rt, spec);
@@ -926,6 +1058,20 @@ async function doKey(rt, body) {
   return { ok: true };
 }
 
+/** Gives the page another size, so a small window's layout shows. Without a size it gets the window's own size back. */
+async function doResize(rt, body) {
+  if (!rt.page) throw new Error("browser resize works on Windows and on the browser stand-in only");
+  // One session for both: a size can only be taken back by the session that set it.
+  rt.sizeSession ??= await rt.page.context().newCDPSession(rt.page);
+  if (body.width && body.height) {
+    await rt.sizeSession.send("Emulation.setDeviceMetricsOverride", { width: Number(body.width), height: Number(body.height), deviceScaleFactor: 1, mobile: false });
+  } else {
+    await rt.sizeSession.send("Emulation.clearDeviceMetricsOverride");
+  }
+  await new Promise((r) => setTimeout(r, 300));
+  return { ok: true, ...(await evalInPage(rt, () => ({ width: innerWidth, height: innerHeight }))) };
+}
+
 async function doWait(rt, body) {
   const timeout = Number(body.timeout || 15_000);
   const start = Date.now();
@@ -936,9 +1082,6 @@ async function doWait(rt, body) {
         const hay = await pageText(rt);
         last = hay.slice(0, 180);
         if (hay.includes(body.text)) return { ok: true };
-      } else if (body.role === "heading" && body.name) {
-        await waitForHeading(rt, body.name, 800);
-        return { ok: true };
       } else {
         if (rt.page) await locatePlaywright(rt, specFrom(body));
         else await locateWebdriver(rt, specFrom(body));
@@ -973,6 +1116,8 @@ function evidencePath(rt, out) {
 
 async function doScreenshot(rt, body) {
   const out = evidencePath(rt, body.out);
+  // Buttons that come up under the pointer wait a moment on purpose (src/index.css). The picture has to show them.
+  await new Promise((r) => setTimeout(r, 300));
   await capturePage(rt, out);
   const extra = {};
   if (process.platform === "linux" && rt.surface === "desktop") {
@@ -1071,11 +1216,9 @@ async function doDoctor(rt) {
   } catch (err) {
     problems.push(`dev server ${rt.url} did not answer: ${err.message}`);
   }
-  let heading = "";
+  let panes = null;
   try {
-    heading = String(await pageText(rt)).includes("Nothing in the zoo yet")
-      ? "Nothing in the zoo yet"
-      : (await pageText(rt)).split("\n").slice(0, 4).join(" | ").slice(0, 240);
+    panes = await readPanes(rt);
   } catch (err) {
     problems.push(`could not read the page: ${err.message}`);
   }
@@ -1113,7 +1256,7 @@ async function doDoctor(rt) {
     version: version(),
     dataDir: rt.dataDir,
     url: rt.url,
-    heading,
+    panes,
     settingsJson: settings,
     mockUp,
     viteStatus,
@@ -1152,6 +1295,7 @@ async function shutdown(rt) {
   killPidTree(process.pid === rt.daemonPid ? null : rt.daemonPid);
   // Give WebKit a moment to drop the window before the caller removes the runtime dir.
   await new Promise((r) => setTimeout(r, 400));
+  if (rt.surface === "desktop") forgetVerifyLogin();
 }
 
 async function handle(rt, body) {
@@ -1171,6 +1315,8 @@ async function handle(rt, body) {
       return doPress(rt, body);
     case "key":
       return doKey(rt, body);
+    case "resize":
+      return doResize(rt, body);
     case "wait":
       return doWait(rt, body);
     case "screenshot":
@@ -1218,10 +1364,11 @@ async function launch() {
     env: process.env,
     detached: true,
     stdio: "ignore",
+    windowsHide: true,
   });
   child.unref();
   const start = Date.now();
-  while (Date.now() - start < 360_000) {
+  while (Date.now() - start < 720_000) {
     await new Promise((r) => setTimeout(r, 500));
     const pointer = readPointer();
     if (!pointer || pointer.daemonPid !== child.pid) continue;
@@ -1238,7 +1385,7 @@ async function launch() {
       throw new Error(detail);
     }
   }
-  throw new Error("launch timed out after 240s. See verification-evidence for launch.txt.");
+  throw new Error("launch timed out after 12 minutes. See verification-evidence for launch.txt.");
 }
 
 async function cleanup() {
@@ -1266,12 +1413,13 @@ async function cleanup() {
     await new Promise((r) => setTimeout(r, 200));
   }
   if (pointer.daemonPid && alive(pointer.daemonPid)) {
+    const children = descendants(pointer.daemonPid);
     try {
       process.kill(pointer.daemonPid, "SIGKILL");
     } catch {
       // already gone
     }
-    for (const child of descendants(pointer.daemonPid)) {
+    for (const child of children) {
       try {
         process.kill(child, "SIGKILL");
       } catch {
@@ -1306,6 +1454,9 @@ function flagsToBody(flags) {
     id: flags.id,
     attr: flags.attr,
     text: flags.text,
+    nth: flags.nth,
+    width: flags.width,
+    height: flags.height,
     value: flags.value,
     key: flags.key,
     button: flags.button,
@@ -1353,7 +1504,7 @@ async function main() {
       return;
     }
     process.stderr.write(
-      "Usage: verify.mjs launch | doctor | cleanup | side-effect | browser click|hover|fill|press|key|wait|screenshot|snapshot [flags]\n",
+      "Usage: verify.mjs launch | doctor | cleanup | side-effect | browser click|hover|fill|press|key|resize|wait|screenshot|snapshot [flags]\n",
     );
     process.exitCode = 2;
   } catch (err) {
@@ -1379,31 +1530,21 @@ function assertVerifyGuard(text) {
 }
 
 function ourPidSet(rt) {
+  const tree = processTree();
   const ids = new Set();
-  const add = (pid) => {
-    if (!pid || ids.has(pid)) return;
+  for (const pid of [rt.daemonPid, ...Object.values(rt.pids ?? {})]) {
+    if (!pid) continue;
     ids.add(pid);
-    for (const child of descendants(pid)) ids.add(child);
-  };
-  add(rt.daemonPid);
-  for (const pid of Object.values(rt.pids ?? {})) add(pid);
+    for (const child of descendants(pid, tree)) ids.add(child);
+  }
   return ids;
 }
 
 function zooProcesses() {
   if (process.platform === "win32") {
-    try {
-      const out = execFileSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8" });
-      const found = [];
-      for (const line of out.split(/\r?\n/)) {
-        const match = /^"([^"]+)","(\d+)"/.exec(line);
-        if (!match) continue;
-        if (match[1].toLowerCase() === "zoochattr.exe") found.push({ pid: Number(match[2]), exe: match[1] });
-      }
-      return found;
-    } catch {
-      return [];
-    }
+    return [...windowsProcesses().values()]
+      .filter(({ exe }) => exe.toLowerCase() === "zoochattr.exe")
+      .map(({ pid, exe }) => ({ pid, exe }));
   }
   if (!fs.existsSync("/proc")) return [];
   const found = [];

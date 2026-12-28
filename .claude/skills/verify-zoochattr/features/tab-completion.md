@@ -5,8 +5,9 @@ Tab finishes an emote or a chatter name in the message box. The first Tab fills 
 ## Sub-features
 
 - `tab-emote` completes `Kap` to an emote name without sending.
-- `tab-cycle` moves to the next match.
-- `tab-user` completes `@tok` to a person who has spoken in that chat.
+- `tab-cycle` moves to the next match and back.
+- `tab-user` completes `@to` to a person who has spoken in that chat.
+- `tab-accept` takes the match with Enter, which does not send yet.
 
 ## How to get to it (user POV)
 
@@ -20,15 +21,17 @@ Preconditions:
 
 - Desktop, mock login, message box for `#geckotown` unlocked ([composer.md](./composer.md)).
 - TokayTom has spoken the welcome line, so `@` completion has that name.
-- The mock emote set includes `Kappa`.
+- The mock emote set includes `Kappa` and several names that start with `gecko`.
 
-- **Emote.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Message #geckotown" --value Kap` then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Message #geckotown" --key Tab`. The box text becomes an emote name that starts with `Kap` (the mock's `Kappa`) followed by a space. Screenshot `--out tab/emote.png`. The log does not contain a newly sent line.
-- **Suggestions.** The strip `data-testid=tab-complete` is visible while matches are open. Its accessible name is "Suggestions".
-- **Name.** Fill `@to` and press Tab. The box contains `@tokaytom` or `@TokayTom`. Screenshot `--out tab/name.png`.
+- **Emote.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Message #geckotown" --value Kap` then `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Message #geckotown" --key Tab`. The box text becomes `Kappa` followed by a space. Screenshot `--out tab/emote.png`. The log does not contain a newly sent line.
+- **Suggestions.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser wait --testid tab-complete`. The strip above the box is visible while matches are open. Its accessible name is "Suggestions".
+- **Accept.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Message #geckotown" --key Enter`. The strip closes, `Kappa` stays in the box, and nothing is sent. Only the next Enter would send.
+- **Cycle.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Message #geckotown" --value ge` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Message #geckotown" --key Tab`, then the same `press` again. The box goes to the next name in the strip. `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Message #geckotown" --key Shift+Tab` goes back to the first.
+- **Name.** Run `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Message #geckotown" --value "@to"` and `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser press --label "Message #geckotown" --key Tab`. The box contains `@tokaytom`. Screenshot `--out tab/name.png`. Empty the box: `node .claude/skills/verify-zoochattr/scripts/verify.mjs browser fill --label "Message #geckotown" --value ""`.
 
 ## Gotchas
 
 - Tab completion needs two characters (`MIN_TYPED`). One letter does not open the strip.
-- Enter while the strip is open sends the line. Use Tab, not Enter, for this recipe.
+- Enter sends when the strip is closed. Look at the strip before you press it.
 - The feature is off when Settings → Emotes turns off "Tab to complete emotes and names", or when the per-channel override turns it off for this channel. The strip then never appears.
-- Names come from people who have spoken in that channel. The mock's only speaker on join is TokayTom, plus you after you send.
+- Names come from people who have spoken in that channel. On the mock that is TokayTom at first, then the others as their lines come in, plus you after you send.
