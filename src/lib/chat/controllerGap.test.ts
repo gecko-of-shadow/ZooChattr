@@ -332,6 +332,7 @@ describe("chat missed while the connection was down", () => {
   it("is never read aloud and never chimes", async () => {
     const aloud: string[] = [];
     vi.spyOn(live, "ttsEngine").mockReturnValue({
+      removeLines: () => undefined,
       onLive: (batch: { text: string }[]) => void aloud.push(...batch.map((message) => message.text)),
     } as unknown as ReturnType<typeof live.ttsEngine>);
     await start({ mentionSound: true, mentionSoundCooldown: 0, highlightWords: ["gecko"] });

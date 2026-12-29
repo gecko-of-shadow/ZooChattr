@@ -35,6 +35,8 @@ export interface IrcConnectionOptions {
   joinBudget?: { count: number; windowMs: number };
   keepaliveMs?: number;
   pongTimeoutMs?: number;
+  /** How long opening the connection and logging in may take together. */
+  welcomeTimeoutMs?: number;
 }
 
 const AUTH_FAILURE = /login authentication failed|improperly formatted auth|invalid nick/i;
@@ -54,6 +56,7 @@ export class IrcConnection {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  private welcomeTimer: ReturnType<typeof setTimeout> | null = null;
   private attempt = 0;
   private generation = 0;
   private stopped = true;
@@ -160,12 +163,15 @@ export class IrcConnection {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     if (this.pongTimer) clearTimeout(this.pongTimer);
-    this.joinTimer = this.reconnectTimer = this.keepaliveTimer = this.pongTimer = null;
+    if (this.welcomeTimer) clearTimeout(this.welcomeTimer);
+    this.joinTimer = this.reconnectTimer = this.keepaliveTimer = this.pongTimer = this.welcomeTimer = null;
   }
 
   private async open(reason?: string): Promise<void> {
     const generation = ++this.generation;
     this.clearTimers();
+    // Retry now can come while an attempt is under way. Left open, a silent socket holds up the next one for minutes.
+    this.dropSocket();
     this.setStatus(this.attempt === 0 ? "connecting" : "reconnecting", {
       attempt: this.attempt,
       reason,
@@ -191,6 +197,8 @@ export class IrcConnection {
     }
     this.ws = ws;
     this.nick = credentials.nick.toLowerCase();
+    // A hotel's login page or a proxy can take the connection and then never answer.
+    this.welcomeTimer = setTimeout(() => this.giveUp("Twitch didn't answer"), this.opts.welcomeTimeoutMs ?? 20_000);
 
     ws.onopen = () => {
       if (generation !== this.generation) return;
@@ -233,6 +241,8 @@ export class IrcConnection {
         return;
       case "001":
         this.attempt = 0;
+        if (this.welcomeTimer) clearTimeout(this.welcomeTimer);
+        this.welcomeTimer = null;
         this.setStatus("connected", {});
         this.startKeepalive();
         if (this.opts.joinChannels !== false) {
@@ -295,6 +305,27 @@ export class IrcConnection {
     void this.open(reason);
   }
 
+  /** Drops a connection that doesn't answer any more, without waiting for it to close, and tries again. */
+  private giveUp(reason: string): void {
+    this.generation++;
+    this.clearTimers();
+    this.dropSocket();
+    this.scheduleReconnect(reason);
+  }
+
+  private dropSocket(): void {
+    const ws = this.ws;
+    this.ws = null;
+    this.joined.clear();
+    if (!ws) return;
+    ws.onclose = null;
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+  }
+
   private scheduleReconnect(reason: string): void {
     if (this.stopped) return;
     this.attempt++;
@@ -315,20 +346,7 @@ export class IrcConnection {
       if (this.pongTimer) clearTimeout(this.pongTimer);
       this.pongTimer = setTimeout(() => {
         this.pongTimer = null;
-        const ws = this.ws;
-        this.generation++;
-        this.ws = null;
-        this.joined.clear();
-        this.clearTimers();
-        if (ws) {
-          ws.onclose = null;
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-        }
-        this.scheduleReconnect("Twitch stopped answering pings");
+        this.giveUp("Twitch stopped answering pings");
       }, timeout);
     }, every);
   }

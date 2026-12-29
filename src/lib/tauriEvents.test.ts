@@ -16,4 +16,11 @@ describe("Tauri events", () => {
   it("has a listener in the page for each of them", () => {
     expect(sent.filter((name) => !heard.has(name))).toEqual([]);
   });
+
+  it("answers the tray's Quit, which quits by itself without an answer", () => {
+    const answered = Object.values(sources).flatMap((code) => [...code.matchAll(/\bemit\("([a-z-]+)"/g)].map((m) => m[1]));
+    const awaited = [...libRs.matchAll(/\.listen_any\("([a-z-]+)"/g)].map((m) => m[1]);
+    expect(awaited).toEqual(["quit-asked"]);
+    expect(answered).toEqual(expect.arrayContaining(awaited));
+  });
 });
