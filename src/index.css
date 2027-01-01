@@ -558,6 +558,7 @@
 /* A pointer that only passes through on its way out doesn't make it flash. */
 .zc-window-strip:hover,
 .zc-window-strip:active,
+[data-bar] > .zc-window-strip,
 [data-held] > .zc-window-strip {
   height: 2rem;
   opacity: 1;
@@ -578,7 +579,7 @@
 :root:active .zc-window-strip:not(:active) {
   pointer-events: none;
 }
-:not([data-low]) > .zc-window-strip:is(:hover, :active, [data-held] > *) + .zc-window-tab {
+:not([data-low]) > .zc-window-strip:is(:hover, :active, [data-bar] > *, [data-held] > *) + .zc-window-tab {
   border-left-color: transparent;
   border-radius: 0;
 }

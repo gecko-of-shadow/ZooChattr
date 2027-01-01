@@ -365,6 +365,13 @@ await step("the window's title bar comes only at the top edge: it moves, maximiz
   await page.mouse.dblclick(middle, 6);
   await expectTold("toggleMaximize", "a double-click at the top edge");
   const buttons = page.getByTestId("window-buttons");
+  // It stays whole while the pointer is on its buttons, and on the way from one to the next.
+  for (const name of ["Minimize", "Maximize", "Close", "Minimize"]) {
+    await buttons.getByRole("button", { name }).hover();
+    await page.waitForTimeout(300);
+    const look = await page.getByTestId("window-strip").evaluate((strip) => `${getComputedStyle(strip).opacity} ${strip.offsetHeight}`);
+    if (look !== "1 32") throw new Error(`with the pointer on ${name} the title bar's opacity and height are ${look}, not 1 32`);
+  }
   for (const [name, action] of [["Minimize", "minimize"], ["Maximize", "toggleMaximize"], ["Close", "close"]]) {
     await buttons.getByRole("button", { name }).click();
     await expectTold(action, name);

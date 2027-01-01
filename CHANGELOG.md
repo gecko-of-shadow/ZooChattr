@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [Unreleased]
+
+### Fixed
+
+- The window's title bar stays up while you point at minimize, maximize or close. Before, it went away there and left the buttons over the chat.
+
 ## [0.8.1] - 2026-12-27
 
 ### Changed
