@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [0.8.2] - 2027-01-01
+
+### Fixed
+
+- The window's title bar stays up while you point at minimize, maximize or close. Before, it went away there and left the buttons over the chat.
+
 ## [0.8.1] - 2026-12-27
 
 ### Changed
@@ -249,6 +255,7 @@ All notable changes to ZooChattr are listed here, newest first. The format follo
 - The unused `next-themes` dependency.
 - `export` on helpers that were only used in their own file (spell ranking data, grid-slot sanitizers, color hashing, history boundary prefix, fuzzy score and similar).
 
+[0.8.2]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.15...v0.8.0
 [0.7.15]: https://github.com/gecko-of-shadow/ZooChattr/compare/v0.7.14...v0.7.15

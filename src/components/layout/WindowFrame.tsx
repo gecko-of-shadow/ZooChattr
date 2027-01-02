@@ -11,6 +11,8 @@ const STRIP = 32;
 const DRAG_PX = 4;
 /** How long the buttons stay after the pointer has left them: long enough to come back, or to reach the next one. */
 const LINGER_MS = 160;
+/** How long the pointer has to be up there before the bar behind the buttons comes too (index.css waits as long). */
+const BAR_MS = 120;
 /** How long the title bar waits for a pointer that slipped onto the window's very edge... */
 const SLIP_MS = 600;
 /** ...and for one that was thrown to the top of the screen, or a finger's next tap. */
@@ -56,6 +58,8 @@ export function WindowFrame() {
   const [state, setState] = useState({ maximized: false, focused: true });
   const [look, setLook] = useState({ over: false, pressed: false });
   const [near, setNear] = useState(false);
+  /** The bar has come up: it stays as long as the buttons do. They lie over it, so there the pointer isn't on it. */
+  const [bar, setBar] = useState(false);
   /** For how many ms the title bar waits, 0 when it doesn't. */
   const [held, setHeld] = useState(0);
   const since = useRef(Infinity);
@@ -69,8 +73,12 @@ export function WindowFrame() {
   const point = (part: "page" | "maximize", there: boolean) => {
     over.current[part] = there;
     window.clearTimeout(leaving.current);
-    if (over.current.page || over.current.maximize) setNear(true);
-    else leaving.current = window.setTimeout(() => setNear(false), LINGER_MS);
+    if (!over.current.page && !over.current.maximize) {
+      leaving.current = window.setTimeout(() => setNear(false), LINGER_MS);
+      return;
+    }
+    setNear(true);
+    if (performance.now() - since.current >= BAR_MS) setBar(true);
   };
 
   useEffect(() => {
@@ -143,6 +151,10 @@ export function WindowFrame() {
   const shown = !onDemand || near || held > 0;
   useEffect(() => {
     since.current = shown ? performance.now() : Infinity;
+    if (!shown) return setBar(false);
+    // Not for a pointer that is gone again by then: it only passed through.
+    const timer = window.setTimeout(() => setBar(over.current.page || over.current.maximize), BAR_MS);
+    return () => window.clearTimeout(timer);
   }, [shown]);
   // Also when the window comes back: a page that was loaded while it was minimized has measured against no window.
   useLayoutEffect(() => {
@@ -164,6 +176,7 @@ export function WindowFrame() {
       className="contents"
       data-window-frame
       data-shown={shown || undefined}
+      data-bar={bar || undefined}
       data-held={held > 0 || undefined}
       data-low={low || undefined}
       onPointerEnter={() => point("page", true)}
