@@ -9,10 +9,10 @@ import { useUi } from "@/store/ui";
 const STRIP = 32;
 /** The pointer has to go this far first, so a click in the strip still is one. */
 const DRAG_PX = 4;
-/** How long the buttons stay after the pointer has left them: long enough to come back, or to reach the next one. */
+/** How long the title bar stays after the pointer has left them: long enough to come back, or to reach the next one. */
 const LINGER_MS = 160;
-/** How long the pointer has to be up there before the bar behind the buttons comes too (index.css waits as long). */
-const BAR_MS = 120;
+/** How long the pointer has to be up there before the title bar shows: one that only passes through doesn't make it flash. */
+const BAR_MS = 80;
 /** How long the title bar waits for a pointer that slipped onto the window's very edge... */
 const SLIP_MS = 600;
 /** ...and for one that was thrown to the top of the screen, or a finger's next tap. */
@@ -58,7 +58,7 @@ export function WindowFrame() {
   const [state, setState] = useState({ maximized: false, focused: true });
   const [look, setLook] = useState({ over: false, pressed: false });
   const [near, setNear] = useState(false);
-  /** The bar has come up: it stays as long as the buttons do. They lie over it, so there the pointer isn't on it. */
+  /** The title bar can be seen: the strip and its buttons, always both at once. Before that they only take the pointer. */
   const [bar, setBar] = useState(false);
   /** For how many ms the title bar waits, 0 when it doesn't. */
   const [held, setHeld] = useState(0);
@@ -83,6 +83,7 @@ export function WindowFrame() {
 
   useEffect(() => {
     if (!held) return;
+    setBar(true);
     const timer = window.setTimeout(() => setHeld(0), held);
     return () => window.clearTimeout(timer);
   }, [held]);
@@ -153,7 +154,7 @@ export function WindowFrame() {
     since.current = shown ? performance.now() : Infinity;
     if (!shown) return setBar(false);
     // Not for a pointer that is gone again by then: it only passed through.
-    const timer = window.setTimeout(() => setBar(over.current.page || over.current.maximize), BAR_MS);
+    const timer = window.setTimeout(() => (over.current.page || over.current.maximize) && setBar(true), BAR_MS);
     return () => window.clearTimeout(timer);
   }, [shown]);
   // Also when the window comes back: a page that was loaded while it was minimized has measured against no window.
@@ -176,8 +177,7 @@ export function WindowFrame() {
       className="contents"
       data-window-frame
       data-shown={shown || undefined}
-      data-bar={bar || undefined}
-      data-held={held > 0 || undefined}
+      data-bar={(shown && bar) || undefined}
       data-low={low || undefined}
       onPointerEnter={() => point("page", true)}
       onPointerLeave={(event) => {

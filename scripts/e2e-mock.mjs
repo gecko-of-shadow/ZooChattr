@@ -379,10 +379,52 @@ await step("the window's title bar comes only at the top edge: it moves, maximiz
   await page.mouse.move(middle, 300);
   await barIs("0");
 
+  // The name and the buttons come and go as one piece, also when the pointer goes straight to a button. One that only
+  // passes through brings up neither.
+  const watchBar = () =>
+    page.evaluate(() => {
+      const seen = (window.__bar = []);
+      const look = () => {
+        if (window.__bar !== seen) return;
+        const now = ["window-strip", "window-buttons"].map((id) => Number(getComputedStyle(document.querySelector(`[data-testid='${id}']`)).opacity).toFixed(1)).join("/");
+        if (seen.at(-1) !== now) seen.push(now);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+  const barSeen = () => page.evaluate(() => { const seen = window.__bar; window.__bar = null; return seen; });
+  for (const name of ["Maximize", "Close"]) {
+    const box = await buttons.getByRole("button", { name }).boundingBox();
+    const x = box.x + box.width / 2;
+    await watchBar();
+    await page.mouse.move(x, 200);
+    await page.mouse.move(x, 6);
+    await page.mouse.move(x, 16);
+    await page.waitForTimeout(500);
+    await page.mouse.move(x, 300);
+    await page.waitForTimeout(400);
+    const seen = await barSeen();
+    const apart = seen.filter((now) => now.split("/")[0] !== now.split("/")[1]);
+    if (apart.length || !seen.includes("1.0/1.0") || seen.at(-1) !== "0.0/0.0") throw new Error(`straight to ${name}, the bar and its buttons were ${seen.join(" ")}`);
+  }
+  await watchBar();
+  await page.evaluate((x) => {
+    // Both moves in one go, so a slow computer can't make a stop of it.
+    const at = (type, el, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerType: "mouse" }));
+    const strip = document.querySelector("[data-testid='window-strip']");
+    at("pointerover", strip, 6);
+    at("pointerout", strip, 6);
+  }, middle);
+  await page.waitForTimeout(500);
+  const passed = await barSeen();
+  if (passed.join() !== "0.0/0.0") throw new Error(`for a pointer that only passes through, the bar and its buttons were ${passed.join(" ")}`);
+
   // Thrown to the top of the screen the pointer ends on the window's resize edge, outside the page: it comes for that too.
   await page.evaluate(() => Object.defineProperty(window, "screenY", { value: 0, configurable: true }));
   await page.mouse.move(middle, 60);
   await page.mouse.move(middle, -1);
+  await barIs("1");
+  await page.waitForTimeout(300);
   await barIs("1");
   await page.mouse.move(middle, 200);
   await barIs("0");
