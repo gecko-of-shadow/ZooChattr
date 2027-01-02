@@ -2,6 +2,12 @@
 
 All notable changes to ZooChattr are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates are the GitHub release date where a release exists, otherwise the date of the version tag (UTC).
 
+## [Unreleased]
+
+### Fixed
+
+- The window's title bar comes and goes as one piece. In 0.8.2 its three buttons came first when you went straight to them, and the rest of the bar jumped in a moment later.
+
 ## [0.8.2] - 2027-01-01
 
 ### Fixed

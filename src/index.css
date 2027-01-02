@@ -530,7 +530,7 @@
   opacity: 0.65;
 }
 /* ---- The window's title bar only comes while the pointer is at the top edge. ---- */
-/* Its buttons are a small tab over the last chat's text... */
+/* Over Settings or a channel picker its buttons come alone, as a small tab. */
 .zc-window-tab {
   background: var(--zc-surface);
   border: solid var(--border);
@@ -541,7 +541,6 @@
 .zc-window-tab::before {
   display: none;
 }
-/* ...and the rest of it comes when the pointer goes to the very edge. */
 .zc-window-strip {
   position: fixed;
   inset: 0 0 auto;
@@ -555,20 +554,17 @@
   opacity: 0;
   overflow: hidden;
 }
-/* A pointer that only passes through on its way out doesn't make it flash. */
-.zc-window-strip:hover,
-.zc-window-strip:active,
-[data-bar] > .zc-window-strip,
-[data-held] > .zc-window-strip {
+/* It takes the pointer as soon as it's there, and shows a moment later (WindowFrame.tsx): strip and buttons as one piece. */
+[data-shown] > .zc-window-strip {
   height: 2rem;
+}
+[data-bar] > .zc-window-strip {
   opacity: 1;
-  transition: opacity 0.08s 0.12s;
   background: var(--zc-surface);
   border-bottom: 1px solid var(--border);
 }
-/* Waiting for the pointer on the window's edge it goes on without a blink. */
-[data-held] > .zc-window-strip {
-  transition: none;
+[data-bar] > :is(.zc-window-strip, .zc-window-tab) {
+  transition: opacity 0.08s;
 }
 /* Over Settings or a channel picker it stays low and clear: their way back and search box are right under it. */
 [data-low] > .zc-window-strip {
@@ -579,15 +575,17 @@
 :root:active .zc-window-strip:not(:active) {
   pointer-events: none;
 }
-:not([data-low]) > .zc-window-strip:is(:hover, :active, [data-bar] > *, [data-held] > *) + .zc-window-tab {
+[data-bar]:not([data-low]) > .zc-window-tab {
   border-left-color: transparent;
   border-radius: 0;
 }
 @media (hover: hover) {
   /* Until then they aren't there for the pointer either: on the way to a reply arrow under them, nobody presses Close. */
   [data-window-frame]:not([data-shown]) > .zc-window-tab {
-    opacity: 0;
     pointer-events: none;
+  }
+  [data-window-frame]:not([data-bar]) > .zc-window-tab {
+    opacity: 0;
   }
 }
 
